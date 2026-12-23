@@ -33,17 +33,23 @@ struct LiftSessionExerciseSheet: View {
     private var canAdd: Bool { !trimmedExercise.isEmpty && !adding }
 
     var body: some View {
-        ScreenScaffold(title: "Add exercise",
-                       subtitle: "Pick one you have done before, or type a new name.") {
-            VStack(alignment: .leading, spacing: NoopMetrics.sectionGap) {
-                exerciseSection
-                LiftMusclePicker(primary: $primary, secondaries: $secondaries)
-                Text("It joins this session with one set, its weight and reps at 0 until you type what you lift. Finishing asks whether the program keeps it.")
-                    .font(StrandFont.footnote)
-                    .foregroundStyle(StrandPalette.textTertiary)
-                    .fixedSize(horizontal: false, vertical: true)
-                footer
+        Group {
+            #if os(iOS)
+            goosePage
+            #else
+            ScreenScaffold(title: "Add exercise",
+                           subtitle: "Pick one you have done before, or type a new name.") {
+                VStack(alignment: .leading, spacing: NoopMetrics.sectionGap) {
+                    exerciseSection
+                    LiftMusclePicker(primary: $primary, secondaries: $secondaries)
+                    Text("It joins this session with one set, its weight and reps at 0 until you type what you lift. Finishing asks whether the program keeps it.")
+                        .font(StrandFont.footnote)
+                        .foregroundStyle(StrandPalette.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    footer
+                }
             }
+            #endif
         }
         #if os(iOS)
         .presentationDragIndicator(.visible)
@@ -71,6 +77,27 @@ struct LiftSessionExerciseSheet: View {
         }
     }
 
+    #if os(iOS)
+    private var goosePage: some View {
+        let suggestions = LiftExerciseVocabulary.suggestions(vocabulary, matching: exercise, limit: 8)
+        return LiftPage(title: Text("Add exercise"),
+                        subtitle: Text("Pick one you have done before, or type a new name.")) {
+            VStack(alignment: .leading, spacing: NoopMetrics.space4) {
+                LiftField(label: "Exercise", onTap: { focused = .exercise }) {
+                    TextField("Incline dumbbell press", text: $exercise).font(GooseStyle.cardTitle)
+                        .focused($focused, equals: .exercise)
+                }
+                if !suggestions.isEmpty { LiftSuggestions(rows: suggestions, adopt: adopt) }
+            }
+            .gooseBlock()
+            LiftMusclePicker(primary: $primary, secondaries: $secondaries)
+            LiftCaption("It joins this session with one set, its weight and reps at 0 until you type what you lift. Finishing asks whether the program keeps it.")
+                .padding(.horizontal, NoopMetrics.space1)
+            LiftFormButtons(action: "Add to session", enabled: canAdd,
+                            cancel: { dismiss() }, perform: { Task { await add() } })
+        }
+    }
+    #else
     private var exerciseSection: some View {
         let suggestions = LiftExerciseVocabulary.suggestions(vocabulary, matching: exercise, limit: 8)
         return VStack(alignment: .leading, spacing: NoopMetrics.gap) {
@@ -110,6 +137,8 @@ struct LiftSessionExerciseSheet: View {
                 .opacity(canAdd ? 1 : NoopButtonMetrics.disabledOpacity)
         }
     }
+
+    #endif
 
     /// Take a known exercise, with the muscles it is already known by.
     private func adopt(_ row: LiftExerciseRow) {

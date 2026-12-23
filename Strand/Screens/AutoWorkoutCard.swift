@@ -41,6 +41,33 @@ struct AutoWorkoutCard: View {
 
     @ViewBuilder
     private func card(for w: DetectedWorkout) -> some View {
+        #if os(iOS)
+        VStack(alignment: .leading, spacing: NoopMetrics.space3) {
+            HStack(alignment: .top, spacing: NoopMetrics.space3) {
+                GooseSpot("figure.run", hue: .effort)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Looks like a workout").font(GooseStyle.cardTitle).foregroundStyle(StrandPalette.textPrimary)
+                    Text(promptText(w)).font(GooseStyle.body).foregroundStyle(StrandPalette.textSecondary)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Button { dismiss(w) } label: {
+                    Image(systemName: "xmark").font(GooseStyle.button).foregroundStyle(StrandPalette.textPrimary)
+                        .frame(width: GooseStyle.minHitTarget, height: GooseStyle.minHitTarget)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Dismiss this workout suggestion")
+            }
+            HStack(spacing: NoopMetrics.rowSpacing) {
+                Button("Save it") { save(w) }.buttonStyle(WorkoutButtonStyle(kind: .dark))
+                Button("Not a workout") { dismiss(w) }.buttonStyle(WorkoutButtonStyle(kind: .light))
+            }
+            .disabled(saving)
+        }
+        .gooseBlock(.effort)
+        .accessibilityElement(children: .contain)
+        #else
         NoopCard(tint: StrandPalette.accent) {
             VStack(alignment: .leading, spacing: NoopMetrics.space3) {
                 HStack(spacing: NoopMetrics.space2) {
@@ -87,6 +114,7 @@ struct AutoWorkoutCard: View {
             }
         }
         .accessibilityElement(children: .contain)
+        #endif
     }
 
     /// "Looks like a workout [yesterday ]around 14:05–14:32 (avg HR 148, 27 min). Save it?"

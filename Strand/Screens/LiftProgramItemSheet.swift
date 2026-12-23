@@ -70,17 +70,23 @@ struct LiftProgramItemSheet: View {
     }
 
     var body: some View {
-        ScreenScaffold(
-            title: item == nil ? "Add exercise" : "Edit exercise",
-            subtitle: "Type any name you like. NOOP remembers it, with the muscles you give it."
-        ) {
-            VStack(alignment: .leading, spacing: NoopMetrics.sectionGap) {
-                exerciseSection
-                LiftMusclePicker(primary: $primary, secondaries: $secondaries)
-                targetsSection
-                noteSection
-                footer
+        Group {
+            #if os(iOS)
+            goosePage
+            #else
+            ScreenScaffold(
+                title: item == nil ? "Add exercise" : "Edit exercise",
+                subtitle: "Type any name you like. NOOP remembers it, with the muscles you give it."
+            ) {
+                VStack(alignment: .leading, spacing: NoopMetrics.sectionGap) {
+                    exerciseSection
+                    LiftMusclePicker(primary: $primary, secondaries: $secondaries)
+                    targetsSection
+                    noteSection
+                    footer
+                }
             }
+            #endif
         }
         #if os(iOS)
         .presentationDragIndicator(.visible)
@@ -120,6 +126,72 @@ struct LiftProgramItemSheet: View {
         forgetting = nil
     }
 
+    #if os(iOS)
+    // MARK: - iPhone page
+
+    private var goosePage: some View {
+        LiftPage(title: Text(item == nil ? "Add exercise" : "Edit exercise"),
+                 subtitle: Text("Type any name you like. NOOP remembers it, with the muscles you give it.")) {
+            VStack(alignment: .leading, spacing: NoopMetrics.space4) {
+                LiftField(label: "Exercise", onTap: { focused = .exercise }) {
+                    TextField("Incline dumbbell press", text: $exercise).font(GooseStyle.cardTitle)
+                        .focused($focused, equals: .exercise)
+                }
+                if !suggestions.isEmpty {
+                    LiftSuggestions(rows: suggestions, adopt: adopt, forget: { forgetting = $0 })
+                }
+            }
+            .gooseBlock()
+
+            LiftMusclePicker(primary: $primary, secondaries: $secondaries)
+
+            GooseSectionTitle("Targets")
+            VStack(alignment: .leading, spacing: NoopMetrics.space4) {
+                LiftButtonPair {
+                    target("Working sets", "4", $setsText, .sets)
+                    target("Reps", "8", $repsText, .reps)
+                }
+                LiftButtonPair {
+                    target(weightLabel, "60", $weightText, .weight)
+                    target("Rest (seconds)", "120", $restText, .rest)
+                }
+                target("Max RPE (1–10)", "8", $maxRpeText, .maxRpe)
+                if maxRpeInvalid {
+                    Text("Max RPE must be between 1 and 10.").font(GooseStyle.name)
+                        .foregroundStyle(GooseHue.heart.strong)
+                }
+                LiftCaption("Max RPE is a ceiling: the hardest a set should feel, where 10 means nothing left. It shows grey during the session, and a set you leave unrated saves it as its rating.")
+                LiftCaption("Every target is optional. This is the plan, not the record. What you actually lift is entered set by set during the session.")
+            }
+            .gooseBlock()
+
+            LiftField(label: "Technique note", onTap: { focused = .note }) {
+                TextField("Slow eccentric, pause at the bottom", text: $note, axis: .vertical)
+                    .font(GooseStyle.body)
+                    .lineLimit(1...4)
+                    .onChange(of: note) { _, new in
+                        if new.count > WhoopStore.maxExerciseNoteLength {
+                            note = String(new.prefix(WhoopStore.maxExerciseNoteLength))
+                        }
+                    }
+                    .focused($focused, equals: .note)
+            }
+            .gooseBlock()
+
+            LiftFormButtons(action: "Save", spoken: "Save exercise", enabled: canSave,
+                            cancel: { dismiss() }, perform: { Task { await save() } })
+        }
+    }
+
+    private func target(_ label: LocalizedStringKey, _ placeholder: LocalizedStringKey,
+                        _ text: Binding<String>, _ field: Field) -> some View {
+        LiftField(label: label, onTap: { focused = field }) {
+            TextField(placeholder, text: text).font(GooseStyle.rowNumber).monospacedDigit()
+                .numericKeyboard()
+                .focused($focused, equals: field)
+        }
+    }
+    #else
     // MARK: - Exercise name + suggestions
 
     private var exerciseSection: some View {
@@ -277,6 +349,8 @@ struct LiftProgramItemSheet: View {
             .numericKeyboard()
             .focused($focused, equals: field)
     }
+
+    #endif
 
     // MARK: - Behaviour
 

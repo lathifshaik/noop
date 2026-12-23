@@ -22,7 +22,11 @@ public enum NoopMetrics {
     public static let detailSheetMinWidth: CGFloat = 520
     public static let detailSheetMinHeight: CGFloat = 620
     /// Canonical compact provenance-chip height; shared with overlays that align the chip to a border.
+    #if os(iOS)
+    public static let sourceBadgeHeight: CGFloat = 24
+    #else
     public static let sourceBadgeHeight: CGFloat = 18
+    #endif
     public static let hypnogramBandMinThickness: CGFloat = 14  // floor so short stages read as bars, not ticks
     public static let tabBarClearance: CGFloat = 76  // iOS: extra bottom scroll room so the last card clears the floating tab bar
     /// Canonical diameter for compact circular controls in dense header chrome.
@@ -149,6 +153,8 @@ public struct NoopCard<Content: View>: View {
             .background { cardSurface }
         #if os(macOS)
             .onHover { hover = $0 }
+        #elseif os(iOS)
+            .environment(\.gooseSurfaceHue, GooseHue.closest(to: tint))
         #endif
     }
 
@@ -177,6 +183,34 @@ public struct SectionHeader: View {
     public init(_ title: LocalizedStringKey, overline: LocalizedStringKey? = nil, trailing: String? = nil) {
         self.title = title; self.overline = overline; self.trailing = trailing
     }
+    #if os(iOS)
+    /// The quiet line at the right: the caller's note, else the small label the Mac prints above the title.
+    private var note: Text? {
+        switch (overline, trailing) {
+        case let (over?, note?): return Text(over) + Text(verbatim: " · \(note)")
+        case let (over?, nil):   return Text(over)
+        case let (nil, note?):   return Text(note)
+        case (nil, nil):         return nil
+        }
+    }
+
+    public var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: NoopMetrics.space2) {
+            Text(title).font(GooseStyle.sectionTitle).foregroundStyle(StrandPalette.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+                .layoutPriority(1)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            if let note {
+                note.font(GooseStyle.label).foregroundStyle(StrandPalette.textSecondary)
+                    .multilineTextAlignment(.trailing)
+                    .lineLimit(2).minimumScaleFactor(0.8)
+            }
+        }
+        .padding(.horizontal, NoopMetrics.space1)
+        .padding(.top, NoopMetrics.space2)
+    }
+    #else
     public var body: some View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 2) {
@@ -189,6 +223,7 @@ public struct SectionHeader: View {
             }
         }
     }
+    #endif
 }
 
 // MARK: - Metric tile (UNIFORM fixed height)
@@ -216,6 +251,45 @@ public struct StatTile<Accessory: View>: View {
         self.accessory = accessory
     }
 
+    #if os(iOS)
+    /// The block's colour: the value's own colour, else the little graph's.
+    private var hue: GooseHue {
+        let own = GooseHue.closest(to: accent)
+        return own == .plain && (sparkline?.count ?? 0) > 1 ? GooseHue.closest(to: sparkColor) : own
+    }
+
+    public var body: some View {
+        let parts = GooseReadout.split(value)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: NoopMetrics.space1) {
+                Text(label).font(GooseStyle.name).foregroundStyle(StrandPalette.textPrimary)
+                    .lineLimit(2).minimumScaleFactor(0.75)
+                Spacer(minLength: 0)
+                accessory()
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                GooseNumber(parts.number, unit: parts.unit, font: GooseStyle.tileNumber)
+                Spacer(minLength: 0)
+                if let delta { TrendChip(text: delta, color: deltaColor) }
+            }
+            Spacer(minLength: NoopMetrics.space1)
+            if let sparkline, sparkline.count > 1 {
+                GooseMiniBars(sparkline.map { $0 }, hue: hue)
+            }
+            if let caption {
+                Text(caption).font(GooseStyle.caption).foregroundStyle(StrandPalette.textSecondary)
+                    .lineLimit(2).minimumScaleFactor(0.8)
+                    .padding(.top, NoopMetrics.space1)
+            }
+        }
+        .environment(\.gooseSurfaceHue, hue)
+        .padding(14)
+        .frame(maxWidth: .infinity, minHeight: NoopMetrics.tileHeight, maxHeight: .infinity, alignment: .topLeading)
+        .background(hue.pale, in: RoundedRectangle(cornerRadius: GooseStyle.readingRadius, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: GooseStyle.readingRadius, style: .continuous))
+        .accessibilityElement(children: .combine)
+    }
+    #else
     public var body: some View {
         // The tile borrows its accent as a faint card wash, so each metric tile reads as
         // part of its colour world while staying legible on the deep blue-black.
@@ -261,6 +335,19 @@ public struct StatTile<Accessory: View>: View {
         // to four fragmented stops; the decorative sparkline is hidden above.
         .accessibilityElement(children: .combine)
     }
+    #endif
+}
+
+/// Splits a ready-made reading such as "52 bpm" or "97%" so the unit can be drawn small.
+/// A compound reading ("7h 42m", "12 / 20") has digits after the first gap and stays whole.
+public enum GooseReadout {
+    public static func split(_ text: String) -> (number: String, unit: String?) {
+        guard let end = text.lastIndex(where: \.isNumber) else { return (text, nil) }
+        let cut = text.index(after: end)
+        let number = String(text[..<cut]), unit = text[cut...].trimmingCharacters(in: .whitespaces)
+        guard !unit.isEmpty, !number.contains(where: { $0.isLetter || $0.isWhitespace }) else { return (text, nil) }
+        return (number, unit)
+    }
 }
 
 // Backward-compatible convenience: a StatTile with NO accessory (the common case) — every existing
@@ -295,7 +382,20 @@ public struct TrendChip: View {
         // glyph. Previously this fell to "minus", whose leading dash read as a negative ("-874 kcal" — #41).
         return nil
     }
+    #if os(iOS)
+    @Environment(\.gooseSurfaceHue) private var surface
+    #endif
     public var body: some View {
+        #if os(iOS)
+        HStack(spacing: 3) {
+            if let symbol { Image(systemName: symbol).font(GooseStyle.noteStrong).imageScale(.small) }
+            Text(text).font(GooseStyle.noteStrong).monospacedDigit().lineLimit(1)
+        }
+        .foregroundStyle(StrandPalette.textPrimary)
+        .padding(.horizontal, 8).padding(.vertical, 3)
+        .background(GooseHue.closest(to: color).chipFill(on: surface), in: Capsule())
+        .accessibilityHidden(true)
+        #else
         HStack(spacing: 3) {
             if let symbol { Image(systemName: symbol).font(.system(size: 8, weight: .bold)) }
             // One line, always: a long chip (e.g. a workout's kcal) truncates rather than wraps, so
@@ -306,6 +406,7 @@ public struct TrendChip: View {
         .padding(.horizontal, 6).padding(.vertical, 2)
         .background(color.opacity(0.14), in: Capsule(style: .continuous))
         .accessibilityHidden(true)
+        #endif
     }
 }
 
@@ -328,6 +429,31 @@ public struct ChartCard<ChartBody: View, Footer: View>: View {
         self.height = height; self.tint = tint; self.chart = chart; self.footer = footer
     }
 
+    #if os(iOS)
+    public var body: some View {
+        NoopCard(padding: GooseStyle.blockPadding, tint: tint) {
+            VStack(alignment: .leading, spacing: NoopMetrics.space3) {
+                HStack(alignment: .firstTextBaseline) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title).font(GooseStyle.cardTitle).foregroundStyle(StrandPalette.textPrimary)
+                            .accessibilityAddTraits(.isHeader)
+                        if let subtitle {
+                            Text(subtitle).font(GooseStyle.caption).foregroundStyle(StrandPalette.textSecondary)
+                        }
+                    }
+                    Spacer(minLength: NoopMetrics.space2)
+                    if let trailing {
+                        let parts = GooseReadout.split(trailing)
+                        GooseNumber(parts.number, unit: parts.unit, font: GooseStyle.factNumber)
+                    }
+                }
+                chart().frame(height: height)
+                let f = footer()
+                if !(f is EmptyView) { f }
+            }
+        }
+    }
+    #else
     public var body: some View {
         NoopCard(tint: tint) {
             VStack(alignment: .leading, spacing: 12) {
@@ -348,22 +474,43 @@ public struct ChartCard<ChartBody: View, Footer: View>: View {
             }
         }
     }
+    #endif
 }
 
 /// A footer row of small "label / value" stats for ChartCard.
 public struct ChartFooter: View {
     let items: [(LocalizedStringKey, String)]
     public init(_ items: [(LocalizedStringKey, String)]) { self.items = items }
+    #if os(iOS)
+    @Environment(\.gooseSurfaceHue) private var surface
+    #endif
     public var body: some View {
+        #if os(iOS)
+        HStack(spacing: NoopMetrics.space2) {
+            ForEach(Array(items.enumerated()), id: \.offset) { _, it in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(it.0).font(GooseStyle.label).foregroundStyle(StrandPalette.textSecondary)
+                    Text(it.1).font(GooseStyle.rowNumber).monospacedDigit().foregroundStyle(StrandPalette.textPrimary)
+                }
+                .lineLimit(1).minimumScaleFactor(0.6)
+                .padding(.horizontal, 10).padding(.vertical, NoopMetrics.space2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(GooseHue.controlFill(on: surface),
+                            in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .accessibilityElement(children: .combine)
+            }
+        }
+        #else
         HStack(spacing: 0) {
             ForEach(Array(items.enumerated()), id: \.offset) { _, it in
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(it.0).textCase(.uppercase).font(StrandFont.footnote).foregroundStyle(StrandPalette.textTertiary)
+                    Text(it.0).labelCase().font(StrandFont.footnote).foregroundStyle(StrandPalette.textTertiary)
                     Text(it.1).font(StrandFont.captionNumber).foregroundStyle(StrandPalette.textSecondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+        #endif
     }
 }
 
@@ -392,9 +539,16 @@ public struct InsightCard: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(category).strandOverline()
                     .padding(.trailing, titleTrailingInset)
+                #if os(iOS)
+                // The block carries the status colour, so the words stay ink and readable.
+                Text(status).font(GooseStyle.headline).foregroundStyle(StrandPalette.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.trailing, titleTrailingInset)
+                #else
                 Text(status).font(StrandFont.rounded(28, weight: .bold)).foregroundStyle(statusColor)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.trailing, titleTrailingInset)
+                #endif
                 Text(detail).font(StrandFont.subhead).foregroundStyle(StrandPalette.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -419,6 +573,9 @@ public struct SegmentedPillControl<T: Hashable>: View {
     let fillsAvailableWidth: Bool
     @Binding var selection: T
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    #if os(iOS)
+    @Environment(\.gooseSurfaceHue) private var surface
+    #endif
     public init(_ items: [T], selection: Binding<T>, adaptsToAvailableWidth: Bool = false,
                 fillsAvailableWidth: Bool = false,
                 label: @escaping (T) -> String) {
@@ -437,6 +594,55 @@ public struct SegmentedPillControl<T: Hashable>: View {
         self.isEnabled = isEnabled
         self.label = label
     }
+    #if os(iOS)
+    @ViewBuilder
+    public var body: some View {
+        if dynamicTypeSize > .xLarge && !fillsAvailableWidth {
+            ViewThatFits(in: .horizontal) {
+                pills(equalWidth: false)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    pills(equalWidth: false).fixedSize(horizontal: true, vertical: false)
+                }
+            }
+        } else if fillsAvailableWidth || adaptsToAvailableWidth {
+            pills(equalWidth: true)
+        } else {
+            ViewThatFits(in: .horizontal) {
+                pills(equalWidth: false)
+                pills(equalWidth: true)
+            }
+        }
+    }
+
+    /// One capsule track with a solid ink pill on the chosen segment. Each segment is the full 44 points tall.
+    private func pills(equalWidth: Bool) -> some View {
+        HStack(spacing: 0) {
+            ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                let chosen = item == selection, enabled = isEnabled(item)
+                Button {
+                    guard selection != item else { return }
+                    StrandHaptic.selection.play()
+                    withAnimation(StrandMotion.interactive) { selection = item }
+                } label: {
+                    Text(label(item)).font(GooseStyle.label).monospacedDigit()
+                        .lineLimit(1).minimumScaleFactor(0.6)
+                        .foregroundStyle(chosen ? StrandPalette.surfaceRaised
+                                                : StrandPalette.textPrimary.opacity(enabled ? 1 : 0.3))
+                        .padding(.horizontal, equalWidth ? 3 : NoopMetrics.space3)
+                        .frame(maxWidth: equalWidth ? .infinity : nil, minHeight: 36)
+                        .background { if chosen { Capsule().fill(StrandPalette.textPrimary) } }
+                        .padding(.vertical, 4)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!enabled)
+                .accessibilityAddTraits(chosen ? .isSelected : [])
+            }
+        }
+        .padding(.horizontal, 4)
+        .background(GooseHue.controlFill(on: surface), in: Capsule())
+    }
+    #else
     @ViewBuilder
     public var body: some View {
         if fillsAvailableWidth {
@@ -537,6 +743,7 @@ public struct SegmentedPillControl<T: Hashable>: View {
                 )
         }
     }
+    #endif
 }
 
 // MARK: - Badges
@@ -544,16 +751,28 @@ public struct SegmentedPillControl<T: Hashable>: View {
 public struct SourceBadge: View {
     let text: LocalizedStringKey; var tint: Color = StrandPalette.accent
     public init(_ text: LocalizedStringKey, tint: Color = StrandPalette.accent) { self.text = text; self.tint = tint }
+    #if os(iOS)
+    @Environment(\.gooseSurfaceHue) private var surface
+
+    public var body: some View {
+        Text(text).font(GooseStyle.noteStrong).foregroundStyle(StrandPalette.textPrimary)
+            .lineLimit(1).minimumScaleFactor(0.8)
+            .padding(.horizontal, 10)
+            .frame(minHeight: NoopMetrics.sourceBadgeHeight)
+            .background(GooseHue.closest(to: tint).chipFill(on: surface), in: Capsule())
+    }
+    #else
     public var body: some View {
         // `.frame(height:)` centres its content by default, so the label sits mid-capsule for free. Noted
         // because the Android twin pinned the same 18 with `heightIn` applied to the label itself, which
         // top-aligns — same number, different render. That one is matched to this, not the reverse.
-        Text(text).textCase(.uppercase).font(.system(size: 10, weight: .semibold, design: .rounded)).tracking(0.5)
+        Text(text).labelCase().font(.system(size: 10, weight: .semibold, design: .rounded)).tracking(0.5)
             .padding(.horizontal, 9).frame(height: NoopMetrics.sourceBadgeHeight)
             .background(tint.opacity(0.16), in: Capsule(style: .continuous))
             .foregroundStyle(tint)
             .overlay(Capsule(style: .continuous).strokeBorder(tint.opacity(0.34), lineWidth: 1))
     }
+    #endif
 }
 
 // MARK: - Numeric field helpers (iOS soft-keyboard)
@@ -601,6 +820,9 @@ public extension View {
 public struct NoopPrimaryButtonStyle: ButtonStyle {
     public init() {}
     public func makeBody(configuration: Configuration) -> some View {
+        #if os(iOS)
+        NoopButtonFace(configuration: configuration, kind: .primary, fullWidth: true)
+        #else
         let pressed = configuration.isPressed
         return configuration.label
             .font(StrandFont.body.weight(.bold))
@@ -618,6 +840,7 @@ public struct NoopPrimaryButtonStyle: ButtonStyle {
             .scaleEffect(pressed ? 0.98 : 1)
             .animation(StrandMotion.interactive, value: pressed)
             .contentShape(Rectangle())
+        #endif
     }
 }
 
@@ -625,6 +848,9 @@ public struct NoopPrimaryButtonStyle: ButtonStyle {
 public struct NoopSecondaryButtonStyle: ButtonStyle {
     public init() {}
     public func makeBody(configuration: Configuration) -> some View {
+        #if os(iOS)
+        NoopButtonFace(configuration: configuration, kind: .secondary, fullWidth: true)
+        #else
         let pressed = configuration.isPressed
         let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
         return configuration.label
@@ -638,6 +864,7 @@ public struct NoopSecondaryButtonStyle: ButtonStyle {
             .scaleEffect(pressed ? 0.98 : 1)
             .animation(StrandMotion.interactive, value: pressed)
             .contentShape(Rectangle())
+        #endif
     }
 }
 
@@ -645,6 +872,9 @@ public struct NoopSecondaryButtonStyle: ButtonStyle {
 public struct NoopGhostButtonStyle: ButtonStyle {
     public init() {}
     public func makeBody(configuration: Configuration) -> some View {
+        #if os(iOS)
+        NoopButtonFace(configuration: configuration, kind: .tertiary, fullWidth: true)
+        #else
         let pressed = configuration.isPressed
         let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
         return configuration.label
@@ -657,6 +887,7 @@ public struct NoopGhostButtonStyle: ButtonStyle {
             .scaleEffect(pressed ? 0.98 : 1)
             .animation(StrandMotion.interactive, value: pressed)
             .contentShape(Rectangle())
+        #endif
     }
 }
 
@@ -714,6 +945,16 @@ public struct ScoreStatePill: View {
         self.state = state; self.text = text
     }
     public var body: some View {
+        #if os(iOS)
+        HStack(spacing: 6) {
+            Circle().fill(state.color).frame(width: 8, height: 8)
+            Text(text ?? state.label).font(GooseStyle.label).foregroundStyle(StrandPalette.textPrimary)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 6)
+        .background(GooseHue.closest(to: state.color).chipFill(on: surface), in: Capsule())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(text ?? state.label)
+        #else
         let hue = state.color
         return HStack(spacing: 6) {
             PulseDot(color: hue, pulsing: state.pulsing, size: 7)
@@ -727,9 +968,14 @@ public struct ScoreStatePill: View {
         .overlay(Capsule(style: .continuous).stroke(hue.opacity(0.32), lineWidth: 1))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(text ?? state.label)
+        #endif
     }
+    #if os(iOS)
+    @Environment(\.gooseSurfaceHue) private var surface
+    #endif
 }
 
+#if !os(iOS)
 /// A small dot with an optional breathing pulse halo (LIVE). Honours Reduce Motion.
 /// Local to the score pill so it doesn't disturb StatePill.swift's ConnectionDot.
 private struct PulseDot: View {
@@ -769,3 +1015,4 @@ private struct PulseDot: View {
         .accessibilityHidden(true)
     }
 }
+#endif

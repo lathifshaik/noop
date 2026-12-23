@@ -46,6 +46,52 @@ struct StressCheckInCard: View {
     /// Start a one-minute breathing cue (the host wires this to the controller at the resonance/5.5 pace).
     var onBreatheNow: () -> Void
 
+    #if os(iOS)
+    var body: some View {
+        if let nudge = center.pending {
+            VStack(alignment: .leading, spacing: NoopMetrics.space3) {
+                HStack(spacing: NoopMetrics.space3) {
+                    GooseSpot("wind", hue: .rest)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("Stress check-in").font(GooseStyle.cardTitle).foregroundStyle(StrandPalette.textPrimary)
+                            .accessibilityAddTraits(.isHeader)
+                        Text("Passive").font(GooseStyle.label).foregroundStyle(StrandPalette.textSecondary)
+                    }
+                }
+                Text("Your HRV dipped while you were still. Want a minute to breathe?")
+                    .font(GooseStyle.bodyStrong).foregroundStyle(StrandPalette.textPrimary)
+                if let line = honestLine(nudge) {
+                    Text(line).font(GooseStyle.caption).foregroundStyle(StrandPalette.textSecondary)
+                }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: NoopMetrics.space2) { choices }
+                    VStack(alignment: .leading, spacing: NoopMetrics.space2) { choices }
+                }
+                Text("Relaxation guidance from your own numbers: not a health alert, and not a diagnosis. Trends matter more than any single number.")
+                    .font(GooseStyle.caption).foregroundStyle(StrandPalette.textSecondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .gooseBlock(.warm)
+            .transition(.opacity)
+        }
+    }
+
+    @ViewBuilder private var choices: some View {
+        Button("Breathe now") {
+            center.dismiss()
+            onBreatheNow()
+        }
+        .buttonStyle(GooseButtonStyle())
+        Button("Not now") { center.dismiss() }
+            .buttonStyle(GooseButtonStyle(filled: false))
+        Button("Turn off") {
+            BiofeedbackPrefs.checkInEnabled = false
+            center.dismiss()
+        }
+        .buttonStyle(GooseButtonStyle(filled: false))
+        .accessibilityHint(Text("Stress check-ins (haptic)"))
+    }
+    #else
     var body: some View {
         if let nudge = center.pending {
             StrandCard(tint: StrandPalette.restColor) {
@@ -95,6 +141,7 @@ struct StressCheckInCard: View {
             .transition(.opacity)
         }
     }
+    #endif
 
     /// An honest one-liner with the two estimates the engine surfaced, framed as "your own number".
     private func honestLine(_ nudge: StressNudgeCenter.Nudge) -> String? {

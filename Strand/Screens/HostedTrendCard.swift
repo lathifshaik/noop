@@ -113,6 +113,13 @@ struct HostedTrendCard: View {
         let resolved = HostedTrendData.resolve(days: days, selected: .month, value: value)
         let pts = resolved.points
         let avg = pts.isEmpty ? nil : pts.map(\.value).reduce(0, +) / Double(pts.count)
+        #if os(iOS)
+        TrendsMetricBlock(title: title, name: "", hue: hue, points: pts, average: avg, unit: unit,
+                          bars: TrendsBars(pts, window: resolved.effective).bars,
+                          scale: hue == .effort ? GooseGraph.scale(pts.map(\.value), fromZero: true) : nil,
+                          format: fmt)
+            .accessibilityElement(children: .combine)
+        #else
         // The unit rides with the average. The Trends tab carries it in a footer of min/mean/max, which
         // a home-screen card has no room for, so without this the number would appear bare.
         let trailing = avg.map { "\(fmt($0)) \(unit)" }
@@ -135,6 +142,17 @@ struct HostedTrendCard: View {
         // nothing else. Composed rather than interpolated into a localized string, so it needs no new
         // catalog entry for what is a title the app already has plus a formatted value.
         .accessibilityLabel(trailing.map { Text(title) + Text(verbatim: ", \($0)") } ?? Text(title))
+        #endif
     }
+
+    #if os(iOS)
+    private var hue: GooseHue {
+        switch card {
+        case .trendHRV: return .oxygen
+        case .trendRestingHR: return .heart
+        default: return .effort
+        }
+    }
+    #endif
 
 }

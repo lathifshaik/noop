@@ -24,6 +24,62 @@ struct IntelligenceView: View {
     private var effortScale: EffortScale { UnitPrefs.resolveEffortScale(effortScaleRaw) }
 
     var body: some View {
+        #if os(iOS)
+        goosePage
+            .task { if intelligence.results.isEmpty { await intelligence.analyzeRecent() } }
+        #else
+        classicPage
+        #endif
+    }
+
+    #if os(iOS)
+    private var goosePage: some View {
+        ScreenScaffold(title: "Intelligence",
+                       subtitle: "Goose scores your Charge, Effort and Rest itself, on your phone, with no cloud.",
+                       lazy: true,
+                       trailing: {
+                           GooseIconButton(symbol: "arrow.clockwise", label: "Recompute") {
+                               Task { await intelligence.analyzeRecent() }
+                           }
+                           .disabled(intelligence.computing)
+                           .opacity(intelligence.computing ? 0.4 : 1)
+                       }) {
+            LazyVStack(alignment: .leading, spacing: NoopMetrics.space3) {
+                if let f = forecast { IntelligenceForecast(forecast: f, sleep: sleepHoursLabel(f.plannedSleepHours)) }
+                IntelligenceRecipe(effortMax: "\(UnitFormatter.effortScaleMax(effortScale))")
+                if intelligence.computing {
+                    HStack(spacing: NoopMetrics.space3) {
+                        ProgressView()
+                        InsightsText(String(localized: "Crunching your raw streams…"), font: GooseStyle.body)
+                    }
+                    .gooseBlock()
+                    .accessibilityElement(children: .combine)
+                } else if let note = intelligence.note {
+                    InsightsText(note, font: GooseStyle.body).gooseBlock(.rest)
+                } else if intelligence.results.isEmpty {
+                    IntelSyncingNote()
+                    InsightsNotice(title: String(localized: "Building from your strap"),
+                                   text: String(localized: "This builds from the strap as it syncs. Effort and rest appear after you have worn it and slept a night. Charge needs about four nights of sleep to learn your baseline (you'll see \"Calibrating\" until then), and keeps sharpening over your first couple of weeks. On a WHOOP 5 or MG the strap banks little history, so the night count can climb slowly or sit at 0 of 4 until you have worn it across a few nights. That's its sync limit, not a fault. Import your WHOOP export to skip the wait."),
+                                   symbol: "moon", hue: .rest)
+                } else {
+                    if let shaped = intelligence.results.first(where: { !$0.drivers.isEmpty }) {
+                        IntelligenceShaped(day: shaped, isToday: shaped.day == Repository.logicalDayKey(Date()))
+                    }
+                    IntelligenceDays(days: filtered, range: $range, effortScale: effortScale)
+                    // Only while Charge is still finding its baseline, when days without one are to be expected.
+                    if intelligence.results.contains(where: { $0.recovery == nil }) {
+                        InsightsNotice(title: String(localized: "Days missing?"),
+                                       text: String(localized: "This builds from the strap as it syncs. Charge needs about four nights of sleep to learn your baseline, and keeps sharpening over your first couple of weeks. A WHOOP 5 or MG banks little history, so the count can climb slowly. That's its sync limit, not a fault. Import your WHOOP export to skip the wait."),
+                                       symbol: "moon", hue: .rest)
+                    }
+                }
+            }
+        }
+    }
+    #endif
+
+    #if os(macOS)
+    private var classicPage: some View {
         // `lazy` so the trailing By-Day `ForEach` renders day cards on demand. With an 800+ day
         // imported history, an eager VStack built every card up-front on the main thread and froze
         // the app when ALL was tapped (#345); LazyVStack only materialises what's on screen.
@@ -102,6 +158,7 @@ struct IntelligenceView: View {
             }
         }
     }
+    #endif
 
     /// The day list narrowed to the selected window. `nil` cutoff (ALL) shows everything.
     private var filtered: [IntelligenceEngine.Computed] {
@@ -138,6 +195,7 @@ struct IntelligenceView: View {
                                            plannedSleepHours: plannedHours)
     }
 
+    #if os(macOS)
     /// The forecast hero — tomorrow-morning Charge as the canonical liquid `LiquidVessel` gauge in the
     /// Charge tint, with the estimate counting up over it (the SAME hero language Sleep + Today use), on a
     /// frosted Charge-tinted card, with the plain-English estimate read-out beneath. A real forecast number,
@@ -186,6 +244,7 @@ struct IntelligenceView: View {
             }
         }
     }
+    #endif
 
     /// "~7h" / "~7h 30m" for the planned-sleep assumption (hours rounded to the nearest 30 min).
     private func sleepHoursLabel(_ hours: Double) -> String {
@@ -195,6 +254,7 @@ struct IntelligenceView: View {
         return m == 0 ? "\(h)h" : "\(h)h \(m)m"
     }
 
+    #if os(macOS)
     private var explainerCard: some View {
         NoopCard(padding: 20, tint: StrandPalette.chargeColor) {
             VStack(alignment: .leading, spacing: NoopMetrics.space4) {
@@ -322,7 +382,7 @@ struct IntelligenceView: View {
             // Scaled rather than truncated, matching how the value directly beneath is treated: "CHARG…"
             // reads worse than a slightly smaller "CHARGE". Larger Dynamic Type is where this bites, so
             // the floor has to leave room for the longest label at the widest text size.
-            Text(label.uppercased())
+            Text(label.labelCased)
                 .font(StrandFont.footnote)
                 .foregroundStyle(StrandPalette.textTertiary)
                 .lineLimit(1)
@@ -331,7 +391,7 @@ struct IntelligenceView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
-
+    #endif
 }
 
 /// The "Syncing strap history…" note, shown only while a historical offload is running (#77). Owns the
@@ -345,7 +405,7 @@ private struct IntelSyncingNote: View {
 }
 
 /// Recent-window options for the By Day list. `days == nil` means show everything.
-private enum IntelRange: Int, CaseIterable, Hashable {
+enum IntelRange: Int, CaseIterable, Hashable {
     case week = 7, month = 30, quarter = 90, half = 180, year = 365, all = 0
 
     /// Trailing days the window spans; `nil` for ALL.
@@ -361,4 +421,17 @@ private enum IntelRange: Int, CaseIterable, Hashable {
         case .all: return String(localized: "ALL")
         }
     }
+
+    #if os(iOS)
+    var word: String {
+        switch self {
+        case .week: return String(localized: "Week")
+        case .month: return String(localized: "Month")
+        case .quarter: return String(localized: "3m")
+        case .half: return String(localized: "6m")
+        case .year: return String(localized: "Year")
+        case .all: return String(localized: "All")
+        }
+    }
+    #endif
 }

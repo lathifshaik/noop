@@ -15,76 +15,93 @@ import WhoopProtocol
 /// bindings and actions that live in SettingsView (strap log, recalibrate, scheduled export, the 5/MG
 /// experimental toggles) so the Test Centre is the one place to find them; SettingsView keeps a thin nav
 /// link in. No em-dash in any string here.
-struct TestCentreView: View {
+///
+/// The state and every action below are shared. The Mac lays them out here; the iPhone lays them out as
+/// two pages in StrandiOS/Goose/TestCentrePage.swift and TestCentreTools.swift.
+struct TestCentreScreen: View {
+    #if os(iOS)
+    /// Which of the two iPhone pages this is.
+    enum Page { case tests, tools }
+    let page: Page
+    /// Held, not observed: the model and the live state change every second, so the parts that show them
+    /// observe them by themselves.
+    let model: AppModel
+    var live: LiveState { model.live }
+    /// The tests that are on, so the page can move a test between its two lists.
+    @State var runningTests: Set<TestDomain>
+    @State var changingExportTime = false
+    #else
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var live: LiveState
+    #endif
 
     /// The Report orchestrator: assembles the redacted bundle, runs the mandatory review gate, shares.
-    @StateObject private var report = TestCentreReport()
+    @StateObject var report = TestCentreReport()
 
     /// Re-read activation on appear so a toggle flip elsewhere reflects here.
-    @State private var refreshToken = 0
+    @State var refreshToken = 0
 
     // Section 2: recalibrate confirm.
-    @State private var showRecalibrateConfirm = false
-    @State private var infoTitle = ""
-    @State private var infoMessage = ""
-    @State private var showInfo = false
+    @State var showRecalibrateConfirm = false
+    @State var infoTitle = ""
+    @State var infoMessage = ""
+    @State var showInfo = false
 
     // #1853: skin-temp absolute backfill (on-demand, diagnostic-first). Runs the walker that fills
     // `skinTempC` for nights outside the 21-night rescore window. In-progress flag + last result line.
-    @State private var skinTempBackfillRunning = false
-    @State private var skinTempBackfillStatus: String?
+    @State var skinTempBackfillRunning = false
+    @State var skinTempBackfillStatus: String?
 
     // Section 3: scheduled daily auto-export, the same ScheduledDebugExport store the Settings card uses.
-    @State private var debugExportOn = ScheduledDebugExport.isEnabled
-    @State private var debugExportMinutes = ScheduledDebugExport.timeMinutes
+    @State var debugExportOn = ScheduledDebugExport.isEnabled
+    @State var debugExportMinutes = ScheduledDebugExport.timeMinutes
     // Retention (#650): how many scheduled-export generations to keep, and the manual clear confirm.
-    @State private var debugExportKeep = ScheduledDebugExport.keepCount
-    @State private var showClearExportsConfirm = false
+    @State var debugExportKeep = ScheduledDebugExport.keepCount
+    @State var showClearExportsConfirm = false
 
     // WHOOP 5/MG developer controls. These use the same persisted keys as the former Settings card;
     // moving the UI does not reset an opt-in or lose the ability to undo a persistent strap write.
-    @AppStorage(PuffinExperiment.defaultsKey) private var puffinExperiments = false
-    @AppStorage(PuffinFrameRecorder.enabledKey) private var puffinCapture = false
-    @AppStorage(PuffinExperiment.deepDataKey) private var deepDataEnabled = false
-    @AppStorage(PuffinExperiment.broadcastHrKey) private var broadcastHrEnabled = false
-    @AppStorage(PuffinExperiment.ecgRawDataKey) private var ecgRawDataEnabled = false
+    @AppStorage(PuffinExperiment.defaultsKey) var puffinExperiments = false
+    @AppStorage(PuffinFrameRecorder.enabledKey) var puffinCapture = false
+    @AppStorage(PuffinExperiment.deepDataKey) var deepDataEnabled = false
+    @AppStorage(PuffinExperiment.broadcastHrKey) var broadcastHrEnabled = false
+    @AppStorage(PuffinExperiment.ecgRawDataKey) var ecgRawDataEnabled = false
 
     /// The strap model the user last picked, the same key SettingsView's showFiveMGControls gate reads.
-    @AppStorage("selectedWhoopModel") private var selectedWhoopModelRaw = WhoopModel.whoop4.rawValue
+    @AppStorage("selectedWhoopModel") var selectedWhoopModelRaw = WhoopModel.whoop4.rawValue
 
     // #polar-debug: the Polar strap-identity diagnostic toggle. Only rendered when a Polar strap is paired.
-    @AppStorage(AppModel.polarDebugLoggingKey) private var polarDebugLogging = false
+    @AppStorage(AppModel.polarDebugLoggingKey) var polarDebugLogging = false
 
     /// The model NOOP auto-detects for a PAIRED Polar strap, from its stored advertised name (no live
     /// connection needed) — e.g. "Polar H10 identified — PMD ecg,acc; HRV via standard R-R". `nil` when no
     /// Polar strap is paired, which hides the whole toggle so a non-Polar user never sees Polar debug.
-    private var polarIdentity: String? {
+    var polarIdentity: String? {
         let name = model.deviceRegistry?.devices.first { PolarModel.isPolar(advertisedName: $0.model) }?.model
         return PolarModel.debugIdentification(advertisedName: name)
     }
 
     // #1284 residual 3: experimental Oura 0x49-onset keying, only offered when an Oura ring is paired.
-    @AppStorage(AppModel.ouraOnsetKeyingKey) private var ouraOnsetKeying = false
+    @AppStorage(AppModel.ouraOnsetKeyingKey) var ouraOnsetKeying = false
     // Packed-notification A/B: the official app's SetNotification mask `ff` vs NOOP's `3f`, next connect.
-    @AppStorage(AppModel.ouraNotifyMaskFullKey) private var ouraNotifyMaskFull = false
-    private var ouraPaired: Bool { model.deviceRegistry?.devices.contains { $0.brand == "Oura" } ?? false }
+    @AppStorage(AppModel.ouraNotifyMaskFullKey) var ouraNotifyMaskFull = false
+    var ouraPaired: Bool { model.deviceRegistry?.devices.contains { $0.brand == "Oura" } ?? false }
 
     /// The profile the 0x20 write experiment prefills from. Values are OVERRIDABLE in the field below:
     /// the encoding is unverified, so the point is to try 175 (cm) and then 1750 (mm) without a rebuild.
     @EnvironmentObject var profile: ProfileStore
 
     // 0x20 user-info write EXPERIMENT (see OuraUserInfoWrite). Nothing here fires automatically.
-    @State private var userInfoField: OuraUserInfoField = .height
-    @State private var userInfoValueText = ""
-    @State private var userInfoRawHex = ""
-    @State private var showUserInfoConfirm = false
+    @State var userInfoField: OuraUserInfoField = .height
+    @State var userInfoValueText = ""
+    @State var userInfoRawHex = ""
+    @State var showUserInfoConfirm = false
+    @State var showUserInfoZeroConfirm = false
 
     /// The value bytes the current selection would send, or nil when the entry is not usable yet.
     /// Raw-hex mode is how the date-of-birth (age) path is probed: there is no age setter and no capture
     /// pins the 9-byte type-5 layout, so a guess must be typed deliberately, never offered as "Age".
-    private var userInfoValueBytes: [UInt8]? {
+    var userInfoValueBytes: [UInt8]? {
         if userInfoField == .dateOfBirth {
             let cleaned = userInfoRawHex.filter { !$0.isWhitespace }
             guard cleaned.count == userInfoField.valueByteCount * 2 else { return nil }
@@ -102,7 +119,7 @@ struct TestCentreView: View {
     }
 
     /// The exact frame that would go on the wire, so it can be read BEFORE sending.
-    private var userInfoFramePreview: String {
+    var userInfoFramePreview: String {
         guard let v = userInfoValueBytes, let cmd = try? OuraUserInfoWrite.command(userInfoField, value: v) else {
             return "enter a value"
         }
@@ -110,7 +127,7 @@ struct TestCentreView: View {
     }
 
     /// Prefill from the NOOP profile when the field changes. Sex maps through the 0x5c gender code.
-    private func prefillUserInfoValue() {
+    func prefillUserInfoValue() {
         switch userInfoField {
         case .height: userInfoValueText = String(Int(profile.heightCm.rounded()))
         case .weight: userInfoValueText = String(Int(profile.weightKg.rounded()))
@@ -133,7 +150,7 @@ struct TestCentreView: View {
     // last selection. A disable round-trip (Off, confirm the ring actually reports off, then Automatic
     // to restore) is also the only test available on a ring whose features are already
     // account-unlocked, since a plain enable is a no-op there (2026-09-11 hardware run).
-    private struct PendingFeatureWrite: Identifiable {
+    struct PendingFeatureWrite: Identifiable {
         let feature: UInt8
         let mode: UInt8
         var id: String { "\(feature)-\(mode)" }
@@ -141,17 +158,17 @@ struct TestCentreView: View {
             OuraCommands.setFeatureMode(feature, mode: mode).bytes.map { String(format: "%02x", $0) }.joined()
         }
     }
-    @State private var pendingFeatureWrite: PendingFeatureWrite?
+    @State var pendingFeatureWrite: PendingFeatureWrite?
 
     // Section 4: Experimental algorithms. Bound to the SAME PuffinExperiment keys the Android card writes, so
     // the platforms stay in lockstep. The PPG-HR sub-lag interpolation variant and the HRV-readiness readout,
     // both default OFF.
-    @AppStorage(PuffinExperiment.ppgHrSubLagInterpKey) private var ppgHrSubLagInterpEnabled = false
-    @AppStorage(PuffinExperiment.hrvReadinessKey) private var hrvReadinessEnabled = false
+    @AppStorage(PuffinExperiment.ppgHrSubLagInterpKey) var ppgHrSubLagInterpEnabled = false
+    @AppStorage(PuffinExperiment.hrvReadinessKey) var hrvReadinessEnabled = false
 
     /// True when the connected strap is a 5/MG, so the 5/MG experimental block shows. Mirrors the
     /// SettingsView gate (#22): a confident 4.0 owner never sees controls that cannot touch their strap.
-    private var is5MG: Bool { selectedWhoopModelRaw == WhoopModel.whoop5mg.rawValue }
+    var is5MG: Bool { selectedWhoopModelRaw == WhoopModel.whoop5mg.rawValue }
 
     /// The "whole app" report profile for the section-3 manual Report button. master is not a registry
     /// mode (it has no wear-and-capture flow), so the deep-link self-applies the test:all label via this.
@@ -160,6 +177,21 @@ struct TestCentreView: View {
         captures: [], questionnaire: [], liveReadout: [],
         capture: .toggle, includesScreenshot: false, requires5MG: false)
 
+    #if os(iOS)
+    init(model: AppModel, page: Page = .tests, report: TestCentreReport? = nil) {
+        self.model = model
+        self.page = page
+        _report = StateObject(wrappedValue: report ?? TestCentreReport())
+        _runningTests = State(initialValue: Self.activeTests())
+    }
+
+    var body: some View {
+        switch page {
+        case .tests: testsPage
+        case .tools: toolsPage
+        }
+    }
+    #else
     var body: some View {
         ScreenScaffold(title: "Test Centre",
                        subtitle: "Turn on a test for the thing that's wrong, wear the strap, then tap Report. All on \(Platform.deviceNounPhrase).") {
@@ -202,12 +234,15 @@ struct TestCentreView: View {
         }
     }
 
+    #endif
+
+    #if os(macOS)
     // MARK: - Section 1: Domain test modes (rendered from the registry projection)
 
-    @ViewBuilder private var domainModesCard: some View {
+    @ViewBuilder var domainModesCard: some View {
         NoopCard {
             VStack(alignment: .leading, spacing: NoopMetrics.space3) {
-                Text("TEST MODES")
+                Text(String(localized: "TEST MODES").labelCased)
                     .font(StrandFont.overline).tracking(StrandFont.overlineTracking)
                     .foregroundStyle(StrandPalette.textSecondary)
                 Text("Each test logs extra detail for one part of the app while you wear the strap, then bundles it for a bug report.")
@@ -224,7 +259,7 @@ struct TestCentreView: View {
 
     // MARK: - Section 2: Diagnostic tools (strap log + recalibrate + env dump)
 
-    @ViewBuilder private var rawDataCollectorCard: some View {
+    @ViewBuilder var rawDataCollectorCard: some View {
         NoopCard {
             VStack(alignment: .leading, spacing: NoopMetrics.space3) {
                 Text("5/MG RAW DATA COLLECTOR")
@@ -246,7 +281,7 @@ struct TestCentreView: View {
         }
     }
 
-    @ViewBuilder private var fiveMGProtocolDiagnosticsCard: some View {
+    @ViewBuilder var fiveMGProtocolDiagnosticsCard: some View {
         NoopCard {
             VStack(alignment: .leading, spacing: NoopMetrics.space3) {
                 Text("5/MG PROTOCOL DIAGNOSTICS")
@@ -318,16 +353,16 @@ struct TestCentreView: View {
         }
     }
 
-    @ViewBuilder private var diagnosticToolsCard: some View {
+    @ViewBuilder var diagnosticToolsCard: some View {
         NoopCard {
             VStack(alignment: .leading, spacing: NoopMetrics.space3) {
-                Text("DIAGNOSTIC TOOLS")
+                Text(String(localized: "DIAGNOSTIC TOOLS").labelCased)
                     .font(StrandFont.overline).tracking(StrandFont.overlineTracking)
                     .foregroundStyle(StrandPalette.textSecondary)
 
                 // Strap log, the same exportableLogText the Settings + Live strap-log cards share.
                 HStack(spacing: 12) {
-                    Text("STRAP LOG").font(StrandFont.overline).tracking(StrandFont.overlineTracking)
+                    Text(String(localized: "STRAP LOG").labelCased).font(StrandFont.overline).tracking(StrandFont.overlineTracking)
                         .foregroundStyle(StrandPalette.textSecondary)
                     Spacer()
                     Button("Copy") { PlatformPasteboard.copy(live.exportableLogText()) }
@@ -403,10 +438,10 @@ struct TestCentreView: View {
 
     // MARK: - Section 2b: Oura (consolidated; only when an Oura ring is paired)
 
-    @ViewBuilder private var ouraCard: some View {
+    @ViewBuilder var ouraCard: some View {
         NoopCard {
             VStack(alignment: .leading, spacing: NoopMetrics.space3) {
-                Text("OURA")
+                Text(String(localized: "OURA").labelCased)
                     .font(StrandFont.overline).tracking(StrandFont.overlineTracking)
                     .foregroundStyle(StrandPalette.textSecondary)
 
@@ -450,7 +485,7 @@ struct TestCentreView: View {
     /// the clean before-state the readout depends on, and the connect/bond window is the app's most
     /// fragile path (#1635). Read the strap log for the WRITE line, the 0x20 ACK, and the next 0x5c.
     @ViewBuilder
-    private var ouraUserInfoWriteBlock: some View {
+    var ouraUserInfoWriteBlock: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Oura user-info write (experimental)").font(StrandFont.body)
             Text("Writes one 0x20 user-info field to the ring and logs what comes back. The ring reports 0x5c as firmware defaults (40 y, 75 kg, sex unset, 176 cm) even though your Oura app profile is correct, and the Oura app never writes it. Whether 0x20 lands in 0x5c is UNKNOWN, and so is the value encoding: try 175 for cm, then 1750 for mm. Age has no setter, only date-of-birth, whose 9-byte layout is unknown, so it is raw hex only. Tested only on Gen 3 so far — Gen 5 validation is open.")
@@ -519,7 +554,7 @@ struct TestCentreView: View {
     /// One Enable/Disable button PER feature — see the state-var comment above for why this replaced
     /// a shared feature+mode picker pair.
     @ViewBuilder
-    private var ouraEnableFeatureBlock: some View {
+    var ouraEnableFeatureBlock: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Oura feature enable (experimental)").font(StrandFont.body)
             Text("Enables or disables SpO2, real-steps, exercise HR, or the CVA PPG sampler directly via SetFeatureMode, then re-reads the feature's status. Unvalidated on NOOP's own hardware (OURA_PROTOCOL.md \u{00A7}7.5) — a third-party report is what these buttons exist to test. Daytime HR and resting HR are deliberately not offered here: daytime HR has its own dedicated live-HR path, and resting HR has no app-level toggle at all.")
@@ -549,7 +584,7 @@ struct TestCentreView: View {
     }
 
     @ViewBuilder
-    private func ouraFeatureEnableRow(label: LocalizedStringKey, feature: UInt8) -> some View {
+    func ouraFeatureEnableRow(label: LocalizedStringKey, feature: UInt8) -> some View {
         HStack(spacing: 12) {
             Text(label).font(StrandFont.body)
             Spacer()
@@ -562,6 +597,8 @@ struct TestCentreView: View {
         .tint(StrandPalette.accent)
     }
 
+    #endif
+
     /// The ring's own last-known status for this feature, mirrored live off `OuraLiveSource` (never a
     /// guess from what we last SENT — see the 2026-09-11 hardware run where a self-induced disable had
     /// to be told apart from a genuine cloud gate). "Unknown" until the connect-time auto-probe (SpO2/
@@ -573,14 +610,14 @@ struct TestCentreView: View {
     /// and worth showing (SpO2 samples periodically, not continuously, so `status=0` "idle" is its
     /// NORMAL resting state even while enabled) but only as a silent-by-default qualifier, in vocabulary
     /// that cannot be mistaken for another on/off switch — "active"/"searching"/etc, never "on"/"off".
-    private func ouraFeatureStatusLabel(_ feature: UInt8) -> String {
+    func ouraFeatureStatusLabel(_ feature: UInt8) -> String {
         guard let st = model.ouraFeatureStatuses[Int(feature)] else { return String(localized: "Unknown") }
         let mode = ouraFeatureModeLabel(st.mode)
         guard let qualifier = ouraFeatureStatusQualifier(st.status) else { return mode }
         return "\(mode) \u{00B7} \(qualifier)"
     }
 
-    private func ouraFeatureModeLabel(_ mode: Int) -> String {
+    func ouraFeatureModeLabel(_ mode: Int) -> String {
         switch mode {
         case 0: return String(localized: "Off")
         case 1: return String(localized: "Automatic")
@@ -592,7 +629,7 @@ struct TestCentreView: View {
 
     /// nil for status=0 ("idle") — the expected resting state for an ENABLED feature between samples,
     /// not worth a qualifier every time. Non-nil only when the ring reports something beyond that.
-    private func ouraFeatureStatusQualifier(_ status: Int) -> String? {
+    func ouraFeatureStatusQualifier(_ status: Int) -> String? {
         switch status {
         case 0: return nil
         case 1: return String(localized: "active")
@@ -608,16 +645,17 @@ struct TestCentreView: View {
     /// Colors the row on `mode` (what Enable/Disable controls), not `status` (a transient sampling
     /// detail) — see the doc comment on `ouraFeatureStatusLabel` for why conflating the two misled a
     /// real hardware test into reading a correctly-enabled SpO2 as still off.
-    private func ouraFeatureStatusIsOn(_ feature: UInt8) -> Bool {
+    func ouraFeatureStatusIsOn(_ feature: UInt8) -> Bool {
         model.ouraFeatureStatuses[Int(feature)]?.mode == 1
     }
 
+    #if os(macOS)
     // MARK: - Section 3: Export and auto-export (manual Report + scheduled export)
 
-    @ViewBuilder private var exportCard: some View {
+    @ViewBuilder var exportCard: some View {
         NoopCard {
             VStack(alignment: .leading, spacing: NoopMetrics.space3) {
-                Text("EXPORT")
+                Text(String(localized: "EXPORT").labelCased)
                     .font(StrandFont.overline).tracking(StrandFont.overlineTracking)
                     .foregroundStyle(StrandPalette.textSecondary)
 
@@ -706,10 +744,10 @@ struct TestCentreView: View {
     /// (never detection, never a stored WHOOP value). Each toggle writes the SAME PuffinExperiment key its
     /// Android twin reads. Hosts the HR-from-PPG sub-lag interpolation variant. Twin of the Android
     /// ExperimentalAlgorithmsCard.
-    @ViewBuilder private var experimentalAlgorithmsCard: some View {
+    @ViewBuilder var experimentalAlgorithmsCard: some View {
         NoopCard {
             VStack(alignment: .leading, spacing: NoopMetrics.space3) {
-                Text("EXPERIMENTAL ALGORITHMS")
+                Text(String(localized: "EXPERIMENTAL ALGORITHMS").labelCased)
                     .font(StrandFont.overline).tracking(StrandFont.overlineTracking)
                     .foregroundStyle(StrandPalette.textSecondary)
                 Text("Research-grade alternatives / precision tweaks. Opt-in, off by default, non-clinical.")
@@ -749,7 +787,7 @@ struct TestCentreView: View {
     /// `HRVReadiness` engine; it never touches the default Charge ring or analyzeDay. Below
     /// `HRVReadiness.minNights` valid nights it shows the honest calibrating count, never a fabricated tier.
     /// Twin of the Android `HrvReadinessReadoutTC`.
-    @ViewBuilder private var hrvReadinessReadout: some View {
+    @ViewBuilder var hrvReadinessReadout: some View {
         let result = HRVReadiness.evaluate(avgHrv: model.repo.days.map { $0.avgHrv })
         VStack(alignment: .leading, spacing: 2) {
             if let r = result {
@@ -772,9 +810,11 @@ struct TestCentreView: View {
         }
     }
 
+    #endif
+
     /// Tier -> (label word, colour). A plain function (NOT a result-builder switch) so the readiness switch
     /// never lands inside the `@ViewBuilder` body above. Twin of the Android `when (result.tier)` mapping.
-    private func hrvTierLabel(_ tier: ReadinessTier) -> (word: String, color: Color) {
+    func hrvTierLabel(_ tier: ReadinessTier) -> (word: String, color: Color) {
         switch tier {
         case .primed:     return ("primed", StrandPalette.statusPositive)
         case .normal:     return ("normal", StrandPalette.textPrimary)
@@ -784,7 +824,7 @@ struct TestCentreView: View {
 
     /// Valid-night count for the calibrating readout, counted the same way the engine's gate does (the shared
     /// `Baselines.hrvCfg` bounds) so the "N/minNights" it shows matches when a reading will first appear.
-    private var hrvValidNightCount: Int {
+    var hrvValidNightCount: Int {
         let cfg = Baselines.hrvCfg
         return model.repo.days.reduce(0) { acc, d in
             if let v = d.avgHrv, cfg.minVal <= v && v <= cfg.maxVal { return acc + 1 }
@@ -796,7 +836,7 @@ struct TestCentreView: View {
 
     /// Re-anchor every baseline that feeds Charge from now, via the single cross-platform source of
     /// truth, then kick a recompute. Same path as the Settings Recovery card.
-    private func recalibrateCharge() {
+    func recalibrateCharge() {
         Baselines.recalibrateRecoveryBaselines()
         Task {
             await model.intelligence.analyzeRecent()
@@ -810,7 +850,7 @@ struct TestCentreView: View {
     /// The manual "Clear scheduled exports" action (#650): wipes every scheduled strap-log / raw-capture
     /// file NOOP has dropped into Documents, regardless of the retention setting, then confirms via the
     /// same info alert the other export actions use.
-    private func clearScheduledExports() {
+    func clearScheduledExports() {
         let removed = ScheduledDebugExport.clearScheduledExports()
         infoTitle = String(localized: "Scheduled exports cleared")
         infoMessage = removed > 0
@@ -823,7 +863,7 @@ struct TestCentreView: View {
     /// resolves the WHOOP 4.0 window anchor from the current scoring window, pages through the
     /// candidate nights, and fills each NULL `skinTempC`. The result is logged to the strap log and
     /// shown under the button so the user sees exactly what filled, declined, and had no raw data.
-    private func runSkinTempBackfill() {
+    func runSkinTempBackfill() {
         guard !skinTempBackfillRunning else { return }
         skinTempBackfillRunning = true
         skinTempBackfillStatus = String(localized: "Backfilling…")
@@ -850,7 +890,7 @@ struct TestCentreView: View {
         }
     }
 
-    private var debugExportTimeBinding: Binding<Date> {
+    var debugExportTimeBinding: Binding<Date> {
         Binding(
             get: {
                 var c = DateComponents()
@@ -867,14 +907,14 @@ struct TestCentreView: View {
         )
     }
 
-    private func runScheduledExportNow() {
+    func runScheduledExportNow() {
         Task { @MainActor in
             await model.ble.flushPuffinCaptures()
             let url = ScheduledDebugExport.runNow(captureURL: live.puffinCaptureURL)
             if let url {
                 infoTitle = String(localized: "Strap log exported")
                 #if os(iOS)
-                infoMessage = String(localized: "Saved \(url.lastPathComponent) to NOOP's folder in the Files app.")
+                infoMessage = String(localized: "Saved \(url.lastPathComponent) to Goose's folder in the Files app.")
                 #else
                 infoMessage = String(localized: "Saved \(url.lastPathComponent) to your Documents folder.")
                 #endif
@@ -885,8 +925,40 @@ struct TestCentreView: View {
             showInfo = true
         }
     }
+
+    /// Wire the Display monitor's sink to the redacting `.display` log and start it. The sink is set every
+    /// start so a fresh LiveState (e.g. after a screen re-entry) is always the live target.
+    static func startDisplayMonitor(live: LiveState, model: AppModel) {
+        DisplayPerformanceMonitor.shared.emit = { [weak live] line in
+            live?.append(log: line, domain: .display)
+        }
+        // CAPTURE-D (#797): wire the data-volume provider so start() emits one `dataVolume` line read STRAIGHT
+        // from the store (Repository.dataVolumeSnapshot queries the store, not the @Published caches), so an
+        // import-driven-lag report shows the read-set behind the frame stats.
+        DisplayPerformanceMonitor.shared.dataVolumeProvider = { [weak model] in
+            await model?.repo.dataVolumeSnapshot()
+        }
+        DisplayPerformanceMonitor.shared.start()
+    }
 }
 
+#if os(iOS)
+extension TestCentreScreen: Equatable {
+    nonisolated static func == (a: TestCentreScreen, b: TestCentreScreen) -> Bool {
+        a.model === b.model && a.page == b.page
+    }
+}
+
+/// The door every iPhone link opens. It takes the once-a-second model updates so the page does not.
+struct TestCentreView: View {
+    @EnvironmentObject private var model: AppModel
+    var body: some View { TestCentreScreen(model: model).equatable() }
+}
+#else
+typealias TestCentreView = TestCentreScreen
+#endif
+
+#if os(macOS)
 /// One domain-test-mode row: icon + title + status + blurb, a toggle wired to TestCentre, and a Report
 /// action. Toggling calls TestCentre.activate/deactivate (the single prefs namespace).
 private struct TestModeRow: View {
@@ -995,20 +1067,7 @@ private struct TestModeRow: View {
         }
     }
 
-    /// Wire the Display monitor's sink to the redacting `.display` log and start it. The sink is set every
-    /// start so a fresh LiveState (e.g. after a screen re-entry) is always the live target.
-    private func startDisplayMonitor() {
-        DisplayPerformanceMonitor.shared.emit = { [weak live] line in
-            live?.append(log: line, domain: .display)
-        }
-        // CAPTURE-D (#797): wire the data-volume provider so start() emits one `dataVolume` line read STRAIGHT
-        // from the store (Repository.dataVolumeSnapshot queries the store, not the @Published caches), so an
-        // import-driven-lag report shows the read-set behind the frame stats.
-        DisplayPerformanceMonitor.shared.dataVolumeProvider = { [weak model] in
-            await model?.repo.dataVolumeSnapshot()
-        }
-        DisplayPerformanceMonitor.shared.start()
-    }
+    private func startDisplayMonitor() { TestCentreScreen.startDisplayMonitor(live: live, model: model) }
 }
 
 /// The Sleep & Rest live-readout panel (Group E): HR density, gravity coverage, and the gate that
@@ -1275,3 +1334,4 @@ private struct ReportReviewSheet: View {
         }
     }
 }
+#endif

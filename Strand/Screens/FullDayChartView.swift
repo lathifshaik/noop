@@ -66,6 +66,13 @@ struct FullDayChartView: View {
     /// The visible window the chart's gestures mutate. nil → full day (the chart falls back to `dayBounds`).
     @State private var zoomDomain: ClosedRange<Date>? = nil
     @State private var loading = true
+    #if os(iOS)
+    /// Counts reads, so the graph knows when its data is new.
+    @State private var reads = 0
+    /// The whole day in small, read only while zoomed in.
+    @State private var daySpans: [GooseCapsules.Span?] = []
+    @State private var span: TimelineSpan = .day
+    #endif
 
     /// The full clamp the zoom window can never escape — the selected calendar day.
     private var dayBounds: ClosedRange<Date> {
@@ -84,6 +91,162 @@ struct FullDayChartView: View {
     private var visibleWindow: ClosedRange<Date> { zoomDomain ?? dayBounds }
 
     var body: some View {
+        page
+        .task(id: taskKey) { await reload() }
+        .task(id: annotationKey) { await reloadAnnotations() }
+        .task { await landOnLatestDayIfNeeded() }
+        .task(id: metric) { await resolveMetricUnsupported() }   // #623
+        .task(id: repo.deviceId) { sourceName = repo.activeDeviceDisplayName() }
+    }
+
+    #if os(iOS)
+    private var page: some View {
+        // Named here because `displayPoints` converts every point.
+        let points = displayPoints
+        let seen = points.filter { visibleWindow.contains($0.date) }
+        let values = seen.map(\.value)
+        let low = values.min(), high = values.max()
+        let average = values.isEmpty ? nil : values.reduce(0, +) / Double(values.count)
+        return ScreenScaffold(title: "Deep Timeline", subtitle: "Every second of your day, zoomable.") {
+            VStack(alignment: .leading, spacing: NoopMetrics.space3) {
+                TimelineSpanPicker(span: $span)
+                if span == .day {
+                    TimelineDays(title: dayTitle, atLatest: isOnLatestDay) { delta in
+                        loading = true
+                        stepDay(delta)
+                    }
+                    VStack(alignment: .leading, spacing: NoopMetrics.space3) {
+                        InsightsRow(spacing: NoopMetrics.space2) {
+                            Text("\(metric.title), latest").font(GooseStyle.cardTitle).foregroundStyle(StrandPalette.textPrimary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                            if !seen.isEmpty { InsightsTag(resolutionSubtitle, .white) }
+                        }
+                        GooseNumber(seen.last.map { format($0.value) }, unit: unitSuffix.trimmingCharacters(in: .whitespaces),
+                                    font: GooseStyle.heroNumber)
+                        TimelineGraph(points: points, version: reads, hue: metric.hue, day: dayBounds, bounds: panBounds,
+                                      window: $zoomDomain, sleep: sleepSpan, workouts: workoutSpans, unit: unitSuffix,
+                                      format: format, spoken: spoken(low, average, high))
+                            .overlay { if seen.isEmpty { emptyGraph } }
+                        InsightsRow {
+                            GooseFact("Lowest", value: low.map(format))
+                            GooseFact("Average", value: average.map(format))
+                            GooseFact("Highest", value: high.map(format))
+                        }
+                    }
+                    .gooseBlock(metric.hue, radius: GooseStyle.heroRadius)
+                    InsightsNote(String(localized: "Pinch to zoom, drag to go back up to 2 days, hold to read a moment."))
+                    if let zoomDomain {
+                        TimelineUpClose(title: windowTitle(zoomDomain), detail: resolutionSubtitle, spans: daySpans,
+                                        hue: metric.hue, window: zoomDomain, day: dayBounds) { self.zoomDomain = nil }
+                    }
+                } else {
+                    TimelineLong(metric: metric, span: span, days: repo.days,
+                                 fahrenheit: temperatureUnit == .fahrenheit)
+                }
+                GooseSectionTitle("Look at something else")
+                TimelineTracks(chosen: metric) { next in
+                    series = .empty
+                    daySpans = []
+                    loading = true
+                    metric = next
+                }
+                InsightsNote(String(localized: "Band sleep state is what the band itself reports: wake, still, asleep or up."))
+                if span == .day {
+                    GooseSectionTitle("Where it comes from")
+                    sourceBlock
+                }
+            }
+        }
+        .task(id: "\(metric.rawValue)|\(annotationKey)|\(zoomDomain != nil)") { await loadDayStrip() }
+    }
+
+    private var sourceBlock: some View {
+        VStack(alignment: .leading, spacing: NoopMetrics.space3) {
+            HStack(spacing: NoopMetrics.space3) {
+                InsightsDisc(symbol: "dot.radiowaves.left.and.right", fill: GooseStyle.track)
+                Group {
+                    if let sourceName { Text(verbatim: sourceName) } else { Text("My WHOOP") }
+                }
+                .font(GooseStyle.cardTitle).foregroundStyle(StrandPalette.textPrimary)
+            }
+            HStack(spacing: NoopMetrics.space2) {
+                InsightsChip(title: String(localized: "Owned"), chosen: ownedOnly, fill: GooseStyle.track) { ownedOnly = true }
+                InsightsChip(title: String(localized: "All sources"), chosen: !ownedOnly, fill: GooseStyle.track) { ownedOnly = false }
+            }
+            InsightsText(String(localized: "Other sources don’t offload raw per-second data on-device."))
+        }
+        .gooseBlock()
+    }
+
+    @ViewBuilder private var emptyGraph: some View {
+        VStack(spacing: NoopMetrics.space2) {
+            if loading {
+                ProgressView()
+                InsightsText(String(localized: "Loading the day…"))
+            } else {
+                Text("No \(metric.title.lowercased()) here").font(GooseStyle.cardTitle)
+                    .foregroundStyle(StrandPalette.textPrimary)
+                Text(emptyReason).font(GooseStyle.body).foregroundStyle(StrandPalette.textSecondary)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .padding(NoopMetrics.space4)
+        .background(metric.hue.pale, in: RoundedRectangle(cornerRadius: GooseStyle.factRadius, style: .continuous))
+        // The day can still be dragged from under the words.
+        .allowsHitTesting(false)
+    }
+
+    private var dayTitle: String {
+        let date = Self.dayText.string(from: dayStart), word = dayLabel
+        let today = Repository.logicalDayStart(Date())
+        let near = Calendar.current.isDate(dayStart, inSameDayAs: today)
+            || Calendar.current.isDate(dayStart, inSameDayAs: today.addingTimeInterval(-86_400))
+        return near ? "\(word), \(date)" : date
+    }
+
+    private func windowTitle(_ w: ClosedRange<Date>) -> String {
+        let clock = AppClock.hourMinuteFormatter()
+        return String(localized: "\(Self.dayText.string(from: w.lowerBound)), \(clock.string(from: w.lowerBound)) to \(clock.string(from: w.upperBound))")
+    }
+
+    private static let dayText: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = AppLanguage.activeLocale
+        f.setLocalizedDateFormatFromTemplate("EEEdMMM")
+        return f
+    }()
+
+    private func spoken(_ low: Double?, _ average: Double?, _ high: Double?) -> String {
+        guard let low, let average, let high else { return String(localized: "\(metric.title), no data here") }
+        return String(localized: "\(metric.title). Lowest \(format(low)), average \(format(average)), highest \(format(high))\(unitSuffix)")
+    }
+
+    private func loadDayStrip() async {
+        guard zoomDomain != nil else { return }
+        let from = dayBounds.lowerBound.timeIntervalSince1970
+        let day = await repo.timelineSeries(metric: metric, from: Int(from), to: Int(dayBounds.upperBound.timeIntervalSince1970),
+                                            targetPoints: 144)
+        guard !Task.isCancelled else { return }
+        var spans = [GooseCapsules.Span?](repeating: nil, count: 36)
+        for p in day.points {
+            let i = Int((p.date.timeIntervalSince1970 - from) / 2400)
+            guard spans.indices.contains(i) else { continue }
+            spans[i] = .init(min(spans[i]?.low ?? p.value, p.value), max(spans[i]?.high ?? p.value, p.value))
+        }
+        daySpans = spans
+    }
+
+    /// Half a window more either side, so a drag has something to show before the next read lands. The
+    /// bar length stays what the window alone would get.
+    private var readWindow: (range: ClosedRange<Date>, points: Int) {
+        let w = visibleWindow, span = w.upperBound.timeIntervalSince(w.lowerBound)
+        let low = max(panBounds.lowerBound, w.lowerBound.addingTimeInterval(-span / 2))
+        let high = min(max(panBounds.upperBound, w.upperBound), w.upperBound.addingTimeInterval(span / 2))
+        return (low...high, Int(600 * high.timeIntervalSince(low) / max(1, span)))
+    }
+    #else
+    private var page: some View {
         ScreenScaffold(title: "Deep Timeline", subtitle: "Every second of your day, zoomable.") {
             metricPills
             dayNav
@@ -91,12 +254,8 @@ struct FullDayChartView: View {
             chartCard
             zoomHint
         }
-        .task(id: taskKey) { await reload() }
-        .task(id: annotationKey) { await reloadAnnotations() }
-        .task { await landOnLatestDayIfNeeded() }
-        .task(id: metric) { await resolveMetricUnsupported() }   // #623
-        .task(id: repo.deviceId) { sourceName = repo.activeDeviceDisplayName() }
     }
+    #endif
 
     /// #623: a SpO2/respiration track is "unsupported on this strap" only when it's a 5.0-family strap that
     /// has never produced the metric — not merely an empty window (a 4.0-v24 banks SpO2, and the legacy
@@ -130,6 +289,7 @@ struct FullDayChartView: View {
 
     // MARK: Controls
 
+    #if os(macOS)
     private var metricPills: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             SegmentedPillControl(Repository.TimelineMetric.allCases, selection: $metric) { $0.title }
@@ -184,6 +344,7 @@ struct FullDayChartView: View {
         }
         .padding(.horizontal, NoopMetrics.space1)
     }
+    #endif
 
     private var isOnLatestDay: Bool { dayStart >= Repository.logicalDayStart(Date()) }
 
@@ -211,6 +372,7 @@ struct FullDayChartView: View {
 
     // MARK: Chart
 
+    #if os(macOS)
     @ViewBuilder private var chartCard: some View {
         ChartCard(
             title: LocalizedStringKey(metric.title),
@@ -230,6 +392,7 @@ struct FullDayChartView: View {
             if !series.points.isEmpty { statsFooter }
         }
     }
+    #endif
 
     /// `series.points` in the DISPLAYED unit (#101) — for every metric but skin temp this is just the raw
     /// points; skin temp is stored/read in °C, so when the user has °F selected the chart's line, y-axis
@@ -243,6 +406,7 @@ struct FullDayChartView: View {
         }
     }
 
+    #if os(macOS)
     private var chart: some View {
         OverviewHRChart(
             points: displayPoints,
@@ -305,6 +469,7 @@ struct FullDayChartView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.horizontal, NoopMetrics.space6)
     }
+    #endif
 
     /// #623: on a 5.0/MG the SpO2 + raw respiration tracks are PERMANENTLY empty (4.0-only wire signals),
     /// so say that instead of a generic "nothing offloaded" that reads as broken, and point respiration at
@@ -322,6 +487,7 @@ struct FullDayChartView: View {
             : String(localized: "Other sources don’t offload raw per-second data on-device.")
     }
 
+    #if os(macOS)
     @ViewBuilder private var zoomHint: some View {
         HStack(spacing: NoopMetrics.space2) {
             Image(systemName: zoomDomain == nil ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left")
@@ -355,6 +521,7 @@ struct FullDayChartView: View {
             ("Max", format(v.max() ?? 0)),
         ])
     }
+    #endif
 
     // MARK: Read
 
@@ -371,17 +538,24 @@ struct FullDayChartView: View {
 
     private func reload() async {
         loading = true
-        let window = visibleWindow
+        #if os(iOS)
+        let (window, target) = readWindow
+        #else
+        let window = visibleWindow, target = 600
+        #endif
         let result = await repo.timelineSeries(
             metric: metric,
             from: Int(window.lowerBound.timeIntervalSince1970),
             to: Int(window.upperBound.timeIntervalSince1970),
-            targetPoints: 600
+            targetPoints: target
         )
         // Guard against a stale task landing after the user moved on.
         guard !Task.isCancelled else { return }
         series = result
         loading = false
+        #if os(iOS)
+        reads += 1
+        #endif
     }
 
     /// #979 spin-off — load the shown day's sleep + workouts and scope them EXACTLY like the classic

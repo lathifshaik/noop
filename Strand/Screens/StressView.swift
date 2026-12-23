@@ -43,7 +43,11 @@ struct StressView: View {
     @State private var storedSeries: [(day: String, value: Double)] = []
     @State private var loaded = false
     /// Trend window for the chart (W/M/3M/6M/1Y/ALL).
+    #if os(iOS)
+    @State private var range: ExploreRange = .week
+    #else
     @State private var range: ExploreRange = .month
+    #endif
 
     /// Today's intraday stress read (hourly timeline + sustained-high flag), computed
     /// from the day's banked HR + R-R via the SAME 0–3 proxy the daily score uses. Nil
@@ -73,6 +77,27 @@ struct StressView: View {
     @State private var modelSignature: StressInputs?
 
     var body: some View {
+        screen
+            .onAppear { rebuildModelIfNeeded() }
+            .onChangeCompat(of: repo.days) { _ in rebuildModelIfNeeded() }
+            .task(id: repo.refreshSeq) { await load() }
+    }
+
+    #if os(iOS)
+    private var screen: some View {
+        ScreenScaffold(title: "Stress", topBackground: liquidScaffoldSky()) {
+            if let model {
+                StressPage(model: model, daytime: daytime, usesPersonalBaseline: daytimeUsesPersonalBaseline,
+                           stressIndex: stressIndex, freqHRV: freqHRV, range: $range, showBreathe: $showBreathe)
+            } else if !loaded {
+                ComingSoon(what: "Reading your heart-rate variability and resting heart rate…")
+            } else {
+                emptyState
+            }
+        }
+    }
+    #else
+    private var screen: some View {
         ScreenScaffold(title: "Stress", subtitle: "Autonomic load across your waking day",
                        // PERF (scroll): lazy column — byte-identical layout (LazyVStack == eager VStack
                        // alignment/spacing/header). The content is one inner eager VStack, so the staggered
@@ -90,10 +115,8 @@ struct StressView: View {
                 emptyState
             }
         }
-        .onAppear { rebuildModelIfNeeded() }
-        .onChangeCompat(of: repo.days) { _ in rebuildModelIfNeeded() }
-        .task(id: repo.refreshSeq) { await load() }
     }
+    #endif
 
     private func load() async {
         guard let series = await StressLoadCancellation.read({
@@ -787,9 +810,15 @@ enum StressRamp {
     /// Band anchors, lifted from the shared palette (no hard-coded hex). These are the
     /// blue / green / amber the totals legend and band dots use, kept in lock-step with
     /// the gauge gradient below.
+    #if os(iOS)
+    static let calm    = GooseHue.charge.strong
+    static let steady  = GooseHue.warm.strong
+    static let tense   = GooseHue.effort.strong
+    #else
     static let calm    = StrandPalette.accent         // #60A0E0 — calm WHOOP blue
-    static let steady  = StrandPalette.statusPositive // #03E095 — balanced WHOOP green
+    static let steady  = StrandPalette.statusPositive // balanced
     static let tense   = StrandPalette.statusWarning  // #F0A020 — high WHOOP amber
+    #endif
 
     /// The 3-stop gauge ramp, evenly spaced (blue → green → amber).
     static let stops: [Gradient.Stop] = [
@@ -1034,6 +1063,9 @@ struct DaytimeLoadLine: View {
 
     private let chartHeight: CGFloat = 78
 
+    #if os(iOS)
+    var body: some View { StressHourBars(hours: hours) }
+    #else
     var body: some View {
         GeometryReader { geo in
             let w = geo.size.width
@@ -1102,6 +1134,7 @@ struct DaytimeLoadLine: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilitySummary)
     }
+    #endif
 
     /// CONTIGUOUS RUNS of scored hours, in chart coordinates.
     ///

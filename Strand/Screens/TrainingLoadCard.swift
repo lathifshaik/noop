@@ -102,6 +102,12 @@ struct TrainingLoadCard: View {
     var body: some View {
         let tl = result
         Group {
+            #if os(iOS)
+            // The balance is readiness' own ratio, so this and Today cannot show two different ones.
+            TrendsLoadSection(load: tl,
+                              ratio: ReadinessEngine.evaluate(days: days, today: Repository.localDayKey(Date())).acwr,
+                              minimumDays: Self.minimum, establishedDays: Self.established)
+            #else
             if !tl.isAvailable {
                 unavailableCard(contiguousDays: tl.contiguousDays)
             } else {
@@ -128,6 +134,7 @@ struct TrainingLoadCard: View {
                     }
                 )
             }
+            #endif
         }
         // Persist the memoized result into `@State` (mirrors `CompareView`'s `.onAppear { refreshModel() }`
         // / `.onChangeCompat(of: modelKey)` pair) so the NEXT render's `result` access hits the cache
@@ -136,6 +143,7 @@ struct TrainingLoadCard: View {
         .onChangeCompat(of: Self.modelKey(for: days)) { _ in refreshResult() }
     }
 
+    #if !os(iOS)
     private var legend: some View {
         HStack(spacing: NoopMetrics.space2 * 2) {
             legendDot(color: StrandPalette.gold, label: "CTL · Fitness")
@@ -179,4 +187,5 @@ struct TrainingLoadCard: View {
             footer: { EmptyView() }
         )
     }
+    #endif
 }

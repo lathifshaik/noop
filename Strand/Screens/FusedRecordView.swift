@@ -78,6 +78,9 @@ struct FusedRecordView: View {
     /// single-WHOOP user sees a plain record, not a manufactured multi-source experience.
     private var isMultiSource: Bool { record.contributingSourceCount > 1 }
 
+    #if os(iOS)
+    var body: some View { DataFusedPage(record: record, dayLabel: dayLabel, isMultiSource: isMultiSource) }
+    #else
     var body: some View {
         ScreenScaffold(
             title: "Your Data, Fused",
@@ -125,6 +128,7 @@ struct FusedRecordView: View {
                 #endif
         }
     }
+    #endif
 
     private var subtitle: LocalizedStringKey {
         if isMultiSource {

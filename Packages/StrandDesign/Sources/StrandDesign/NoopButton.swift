@@ -34,8 +34,12 @@ public enum NoopButtonKind: Sendable {
 public enum NoopButtonMetrics {
     /// Standard control height (48) — also the source for the min hit target floor.
     public static let height: CGFloat = NoopMetrics.controlHeight
-    /// Corner radius (14) — softer than a card, not a pill.
+    /// Corner radius: a capsule on iPhone, softer than a card (14) elsewhere.
+    #if os(iOS)
+    public static let cornerRadius: CGFloat = height / 2
+    #else
     public static let cornerRadius: CGFloat = 14
+    #endif
     /// Horizontal label inset.
     public static let hPadding: CGFloat = 18
     /// Spacing between a leading icon and the label.
@@ -60,6 +64,26 @@ struct NoopButtonAppearance {
     let border: Color?        // nil = no hairline edge
     let usesPanelSurface: Bool
 
+    #if os(iOS)
+    init(_ kind: NoopButtonKind, on surface: GooseHue?) {
+        border = nil
+        usesPanelSurface = false
+        switch kind {
+        case .primary:
+            fill = StrandPalette.textPrimary
+            label = StrandPalette.surfaceRaised
+        case .secondary:
+            fill = GooseHue.controlFill(on: surface)
+            label = StrandPalette.textPrimary
+        case .tertiary:
+            fill = nil
+            label = StrandPalette.textPrimary
+        case .destructive:
+            fill = GooseHue.heart.solid
+            label = .white
+        }
+    }
+    #else
     init(_ kind: NoopButtonKind) {
         switch kind {
         case .primary:
@@ -84,10 +108,12 @@ struct NoopButtonAppearance {
             usesPanelSurface = false
         }
     }
+    #endif
 }
 
 // MARK: - The crisp background (no glow, ever)
 
+#if !os(iOS)
 /// The flat, glow-free button background: a filled (or unfilled) rounded rect with an
 /// optional hairline edge. No shadow, no blur halo, no additive bloom — restraint only.
 private struct NoopButtonBackground: View {
@@ -109,6 +135,8 @@ private struct NoopButtonBackground: View {
     }
 }
 
+#endif
+
 // MARK: - ButtonStyle (adopt on any existing Button)
 
 /// Apply the NOOP button look to ANY `Button` — e.g. a role/`Menu` button you can't
@@ -117,8 +145,10 @@ private struct NoopButtonBackground: View {
 public struct NoopButtonStyle: ButtonStyle {
     private let kind: NoopButtonKind
     private let fullWidth: Bool
+    #if !os(iOS)
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isEnabled) private var isEnabled
+    #endif
 
     public init(_ kind: NoopButtonKind = .primary, fullWidth: Bool = false) {
         self.kind = kind
@@ -126,6 +156,9 @@ public struct NoopButtonStyle: ButtonStyle {
     }
 
     public func makeBody(configuration: Configuration) -> some View {
+        #if os(iOS)
+        NoopButtonFace(configuration: configuration, kind: kind, fullWidth: fullWidth)
+        #else
         let appearance = NoopButtonAppearance(kind)
         let pressed = configuration.isPressed
         // Reduce Motion: no scale, dim only. Otherwise subtle scale + dim.
@@ -149,8 +182,41 @@ public struct NoopButtonStyle: ButtonStyle {
             .opacity(isEnabled ? opacity : NoopButtonMetrics.disabledOpacity)
             .scaleEffect(scale)
             .animation(reduceMotion ? nil : StrandMotion.interactive, value: pressed)
+        #endif
     }
 }
+
+#if os(iOS)
+/// The iPhone button's look, as a view so every house button style can share it and still read the environment.
+struct NoopButtonFace: View {
+    let configuration: ButtonStyleConfiguration
+    let kind: NoopButtonKind
+    let fullWidth: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.gooseSurfaceHue) private var surface
+
+    var body: some View {
+        let look = NoopButtonAppearance(kind, on: surface), pressed = configuration.isPressed
+        configuration.label
+            .labelStyle(.titleAndIcon)
+            .font(GooseStyle.button)
+            .lineLimit(2)
+            .multilineTextAlignment(.center)
+            .minimumScaleFactor(0.75)
+            .foregroundStyle(look.label)
+            .frame(maxWidth: fullWidth ? .infinity : nil)
+            .padding(.horizontal, NoopButtonMetrics.hPadding)
+            .padding(.vertical, NoopMetrics.space2)
+            .frame(minHeight: NoopButtonMetrics.height)
+            .background(look.fill ?? .clear, in: Capsule())
+            .contentShape(Capsule())
+            .opacity(!isEnabled ? NoopButtonMetrics.disabledOpacity : pressed ? NoopButtonMetrics.pressedOpacity : 1)
+            .scaleEffect(pressed && !reduceMotion ? NoopButtonMetrics.pressedScale : 1)
+            .animation(reduceMotion ? nil : StrandMotion.interactive, value: pressed)
+    }
+}
+#endif
 
 // MARK: - NoopButton (the convenience view)
 

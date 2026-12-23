@@ -1,5 +1,8 @@
 import SwiftUI
 import StrandDesign
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// Standard scrollable screen container: title + dark surface + content column.
 struct ScreenScaffold<Content: View, Trailing: View>: View {
@@ -92,6 +95,8 @@ struct ScreenScaffold<Content: View, Trailing: View>: View {
         .onChange(of: scrollToTopSignal) { _, _ in
             withAnimation(.easeOut(duration: 0.35)) { proxy.scrollTo(screenScaffoldTopAnchorID, anchor: .top) }
         }
+        // A screen that brings its own header keeps the system bar, so it keeps a way back.
+        .goosePage(drawsHeader: title != nil)
         #endif
         }
     }
@@ -114,13 +119,21 @@ struct ScreenScaffold<Content: View, Trailing: View>: View {
         }
     }
 
+    #if os(iOS)
+    private var header: some View {
+        GoosePageHeader(title: title, subtitle: subtitle, trailing: trailing)
+    }
+    #else
     private var header: some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 if let title {
                     // Match the liquid home's title face (SF Rounded 28) so every page's header reads
                     // identically (2026-07-02 cohesion pass).
-                    Text(title).font(StrandFont.rounded(28)).foregroundStyle(StrandPalette.textPrimary)
+                    Text(title)
+                        .font(StrandFont.rounded(28))
+                        .foregroundStyle(StrandPalette.textPrimary)
+                        .accessibilityAddTraits(.isHeader)
                 }
                 if let subtitle {
                     Text(subtitle).font(StrandFont.subhead).foregroundStyle(StrandPalette.textSecondary)
@@ -130,6 +143,7 @@ struct ScreenScaffold<Content: View, Trailing: View>: View {
             trailing()
         }
     }
+    #endif
 }
 
 extension ScreenScaffold where Trailing == EmptyView {
@@ -164,10 +178,14 @@ struct ComingSoon: View {
     var symbol: String = "sparkles"
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
+            #if os(iOS)
+            GooseEmptyMark()
+            #else
             Image(systemName: symbol)
                 .font(StrandFont.headline)
                 .foregroundStyle(StrandPalette.accent)
                 .accessibilityHidden(true)
+            #endif
             VStack(alignment: .leading, spacing: 8) {
                 Text("Coming together")
                     .font(StrandFont.headline).foregroundStyle(StrandPalette.textPrimary)
@@ -176,8 +194,12 @@ struct ComingSoon: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+        #if os(iOS)
+        .gooseBlock(.warm)
+        #else
         .padding(20).frame(maxWidth: .infinity, alignment: .leading)
         .frostedCardSurface()
+        #endif
     }
 }
 
@@ -224,6 +246,18 @@ struct DataPendingNote: View {
     var symbol: String = "sparkles"
 
     var body: some View {
+        #if os(iOS)
+        HStack(alignment: .top, spacing: NoopMetrics.space3) {
+            GooseSpot(symbol, hue: .charge, size: 40)
+            VStack(alignment: .leading, spacing: NoopMetrics.space1) {
+                Text(title).font(GooseStyle.cardTitle).foregroundStyle(StrandPalette.textPrimary)
+                Text(message).font(GooseStyle.body).foregroundStyle(StrandPalette.textSecondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .gooseBlock(.charge)
+        .accessibilityElement(children: .combine)
+        #else
         StrandCard(padding: 20) {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: symbol)
@@ -242,8 +276,141 @@ struct DataPendingNote: View {
                 }
             }
         }
+        #endif
     }
 }
+
+#if os(iOS)
+// MARK: - The iPhone page header
+
+/// A page's title row. On a page someone opened from another one, the round back button leads it.
+struct GoosePageHeader<Trailing: View>: View {
+    let title: LocalizedStringKey?
+    var subtitle: LocalizedStringKey? = nil
+    @ViewBuilder var trailing: () -> Trailing
+    @Environment(\.gooseShowsBack) private var showsBack
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: NoopMetrics.space2) {
+            HStack(alignment: .center, spacing: NoopMetrics.space3) {
+                if showsBack { GooseIconButton(symbol: "chevron.left", label: "Back") { dismiss() } }
+                if let title {
+                    Text(title).font(showsBack ? GooseStyle.headline : GooseStyle.screenTitle)
+                        .foregroundStyle(StrandPalette.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                }
+                Spacer(minLength: 0)
+                trailing()
+            }
+            .frame(minHeight: GooseStyle.minHitTarget)
+            if let subtitle {
+                Text(subtitle).font(GooseStyle.body).foregroundStyle(StrandPalette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.top, showsBack ? -NoopMetrics.space3 : 0)
+    }
+}
+
+private struct GooseShowsBackKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// True when the page's own header has to offer the way back.
+    var gooseShowsBack: Bool {
+        get { self[GooseShowsBackKey.self] }
+        set { self[GooseShowsBackKey.self] = newValue }
+    }
+}
+
+extension View {
+    /// Swaps the system bar for the page's own header on pages pushed onto a stack. The first page of a
+    /// sheet, and any pushed page with bar buttons of its own, keep the system bar.
+    func goosePage(drawsHeader: Bool = true) -> some View { modifier(GoosePageChrome(drawsHeader: drawsHeader)) }
+}
+
+private struct GoosePageChrome: ViewModifier {
+    let drawsHeader: Bool
+    @Environment(\.isPresented) private var isPresented
+    /// Nil until the page is on its stack; until then a presented page is taken to be a pushed one.
+    @State private var ownsHeader: Bool?
+
+    func body(content: Content) -> some View {
+        let own = drawsHeader && (ownsHeader ?? isPresented)
+        content
+            .environment(\.gooseShowsBack, own)
+            .toolbar(own ? .hidden : .automatic, for: .navigationBar)
+            .background(GooseStackReader { ownsHeader = $0 }.frame(width: 0, height: 0))
+    }
+}
+
+/// Reports whether the page it sits in was pushed onto a navigation stack and has no bar buttons to lose.
+private struct GooseStackReader: UIViewControllerRepresentable {
+    let found: (Bool) -> Void
+
+    func makeUIViewController(context: Context) -> Reader { Reader(found) }
+    func updateUIViewController(_ reader: Reader, context: Context) {}
+
+    final class Reader: UIViewController {
+        private let found: (Bool) -> Void
+        private var last: Bool?
+
+        init(_ found: @escaping (Bool) -> Void) {
+            self.found = found
+            super.init(nibName: nil, bundle: nil)
+        }
+
+        @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not from a storyboard") }
+
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            report()
+        }
+
+        // Bar buttons can arrive after the page is on its stack, so look again once it has settled.
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            report()
+        }
+
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            if parent != nil { report() }
+        }
+
+        private func report() {
+            var page: UIViewController? = self
+            while let next = page?.parent, !(next is UINavigationController) { page = next }
+            guard let page, let nav = page.parent as? UINavigationController else { return send(false) }
+            // With the bar hidden the system stops the swipe from the left edge; this turns it back on.
+            nav.interactivePopGestureRecognizer?.delegate = GooseSwipeBack.shared
+            let item = page.navigationItem
+            let hasButtons = !(item.rightBarButtonItems ?? []).isEmpty || !(item.leftBarButtonItems ?? []).isEmpty
+            send(nav.viewControllers.first !== page && !hasButtons)
+        }
+
+        private func send(_ value: Bool) {
+            guard value != last else { return }
+            last = value
+            DispatchQueue.main.async { [found] in found(value) }
+        }
+    }
+}
+
+/// Lets the edge swipe go back whenever there is a page to go back to, and never on a stack's first page,
+/// where letting it start would freeze the stack.
+private final class GooseSwipeBack: NSObject, UIGestureRecognizerDelegate {
+    static let shared = GooseSwipeBack()
+
+    func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+        guard let nav = gesture.view?.next as? UINavigationController else { return false }
+        return nav.viewControllers.count > 1 && nav.transitionCoordinator == nil
+    }
+}
+#endif
 
 // MARK: - Scroll-to-top signal (#198 follow-up)
 

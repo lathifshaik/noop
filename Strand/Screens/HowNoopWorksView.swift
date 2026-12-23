@@ -127,7 +127,7 @@ struct HowNoopWorksView: View {
     private var header: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("THE BASICS").font(StrandFont.overline)
+                Text(String(localized: "THE BASICS").labelCased).font(StrandFont.overline)
                     .tracking(StrandFont.overlineTracking)
                     .foregroundStyle(StrandPalette.textTertiary)
                 Text("How NOOP works").font(StrandFont.rounded(26, weight: .bold))
@@ -166,7 +166,7 @@ struct HowNoopWorksView: View {
     private var introCard: some View {
         NoopCard {
             VStack(alignment: .leading, spacing: 14) {
-                Text("THE ONE RULE").font(StrandFont.overline)
+                Text(String(localized: "THE ONE RULE").labelCased).font(StrandFont.overline)
                     .tracking(StrandFont.overlineTracking)
                     .foregroundStyle(StrandPalette.textSecondary)
                 Text("NOOP never shows you a number it had to make up. If a score isn't ready, it tells you why and what to do next. Everything here runs on your device, from your strap.")
@@ -194,7 +194,7 @@ struct HowNoopWorksView: View {
                         Text(section.overline)
                             .font(StrandFont.overline)
                             .tracking(StrandFont.overlineTracking)
-                            .textCase(.uppercase)
+                            .labelCase()
                             .foregroundStyle(section.tint)
                         Text(section.title)
                             .font(StrandFont.headline)
@@ -278,7 +278,7 @@ struct HowNoopWorksView: View {
                         .frame(width: 24)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("METHOD")
+                        Text(String(localized: "METHOD").labelCased)
                             .font(StrandFont.overline)
                             .tracking(StrandFont.overlineTracking)
                             .foregroundStyle(DomainTheme.charge.color)

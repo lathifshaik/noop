@@ -42,6 +42,15 @@ struct MindSection: View {
     private static let minAbsR = 0.3
 
     var body: some View {
+        #if os(iOS)
+        VStack(alignment: .leading, spacing: NoopMetrics.space3) {
+            GooseSectionTitle("Mood")
+            InsightsMoodBlock(mood: todayMood, checkIns: moodDayCount,
+                              links: lines.map { .init(id: $0.id, text: $0.text, strength: $0.strengthWord, r: $0.r, n: $0.n) },
+                              editing: $editing, select: select)
+        }
+        .task(id: repo.refreshSeq) { await load() }
+        #else
         VStack(alignment: .leading, spacing: NoopMetrics.gap) {
             SectionHeader("Mind", overline: "Mood, alongside your body's signals")
 
@@ -58,6 +67,7 @@ struct MindSection: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .task(id: repo.refreshSeq) { await load() }
+        #endif
     }
 
     // MARK: - Check-in card
@@ -189,6 +199,9 @@ struct MindSection: View {
         let caption: String
         /// Correlation magnitude 0...1 (|r|), for the leading strength vessel.
         let strength: Double
+        let strengthWord: String
+        let r: Double
+        let n: Int
     }
 
     // MARK: - Load
@@ -251,6 +264,7 @@ struct MindSection: View {
             : String(localized: "Days with higher \(metric) tend to be your lower-mood days.")
         let caption = String(localized: "\(strength) link · r = \(String(format: "%+.2f", corr.r)) · n = \(corr.n) days")
         // |r| capped at 1 for the leading strength vessel's fill.
-        return MoodLine(id: id, text: text, caption: caption, strength: min(1, abs(corr.r)))
+        return MoodLine(id: id, text: text, caption: caption, strength: min(1, abs(corr.r)),
+                        strengthWord: strength, r: corr.r, n: corr.n)
     }
 }

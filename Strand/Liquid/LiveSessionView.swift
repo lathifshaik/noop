@@ -53,32 +53,7 @@ struct LiveSessionView: View {
     private let ringDiameter: CGFloat = 250
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-                .padding(.top, NoopMetrics.space6)
-            Spacer()
-            ring
-            Text(guardianLine)
-                .font(StrandFont.subhead)
-                .foregroundStyle(StrandPalette.textSecondary)
-                .multilineTextAlignment(.center)
-                .padding(.top, NoopMetrics.space6)
-                .padding(.horizontal, NoopMetrics.space6)
-            chargeSentence
-                .padding(.top, NoopMetrics.space3)
-                .padding(.horizontal, NoopMetrics.space6)
-            Spacer()
-            NoopButton("End session", systemImage: "stop.fill", kind: .destructive, fullWidth: true) {
-                endSession()
-            }
-        }
-        .screenPadding()
-        .padding(.vertical, NoopMetrics.space6)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(StrandPalette.surfaceBase.ignoresSafeArea())
-        #if os(macOS)
-        .frame(minWidth: 480, minHeight: 640)
-        #endif
+        screen
         .onAppear {
             runner.start(model: model, repo: repo, ble: model.ble, profile: profile)
         }
@@ -106,16 +81,161 @@ struct LiveSessionView: View {
         }
     }
 
+    #if os(iOS)
+    // MARK: - iPhone page
+
+    /// The character stands in for the breathing ring: its pose says in band, below or above, in place of
+    /// an animation that never ends.
+    private var screen: some View {
+        VStack(spacing: NoopMetrics.space4) {
+            header
+            VStack(spacing: 0) {
+                gooseScene
+                VStack(spacing: NoopMetrics.space3) {
+                    Text(positionWord).font(GooseStyle.headline).foregroundStyle(StrandPalette.textPrimary)
+                        .multilineTextAlignment(.center)
+                    if showBpm {
+                        GooseNumber(runner.output?.smoothedBpm.map { "\(Int($0.rounded()))" },
+                                    unit: String(localized: "bpm"), font: GooseStyle.heroNumber)
+                    }
+                    bandTrack
+                    heldRow
+                }
+                .padding(GooseStyle.blockPadding)
+            }
+            .background(GooseHue.plain.pale)
+            .clipShape(RoundedRectangle(cornerRadius: GooseStyle.heroRadius, style: .continuous))
+            .contentShape(Rectangle())
+            .onLongPressGesture { showBpm.toggle() }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(Text(ringAccessibilityLabel))
+            .accessibilityHint(Text("Long press to show or hide your heart rate."))
+            .accessibilityAction(named: Text("Show or hide heart rate")) { showBpm.toggle() }
+            Text(guardianLine).font(GooseStyle.body).foregroundStyle(StrandPalette.textPrimary)
+                .multilineTextAlignment(.center)
+            chargeSentence
+            Spacer(minLength: 0)
+            Button("End session") { endSession() }.buttonStyle(WorkoutButtonStyle(kind: .heart))
+        }
+        .padding(.horizontal, NoopMetrics.screenHPadding)
+        .padding(.vertical, NoopMetrics.space6)
+        .frame(maxWidth: 700, maxHeight: .infinity)
+        .frame(maxWidth: .infinity)
+        .background(StrandPalette.surfaceBase.ignoresSafeArea())
+    }
+
+    private var hasReading: Bool { runner.output?.smoothedBpm != nil }
+
+    private var gooseScene: some View {
+        LiveScene(mood: !hasReading ? .asleep : runner.output?.position == .above ? .low
+                    : runner.output?.position == .inBand ? .train : .steady, height: 190)
+    }
+
+    private var positionWord: String {
+        guard hasReading, let out = runner.output else { return String(localized: "Coaching is paused") }
+        switch out.position {
+        case .inBand: return String(localized: "In band")
+        case .below:  return String(localized: "Below band")
+        case .above:  return String(localized: "Above band")
+        }
+    }
+
+    /// Where the engine's reading sits, from 20 below the floor to 20 above the ceiling.
+    @ViewBuilder private var bandTrack: some View {
+        if let band = runner.output?.band ?? runner.baseBand, band.ceilingBpm > band.floorBpm {
+            let span = band.ceilingBpm - band.floorBpm + 40
+            VStack(spacing: 4) {
+                GeometryReader { geo in
+                    let w = geo.size.width
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(GooseStyle.track)
+                        Capsule().fill(GooseHue.oxygen.mid).frame(width: w * (span - 40) / span).offset(x: w * 20 / span)
+                        Circle().fill(bandColor).frame(width: 26, height: 26)
+                            .offset(x: min(w - 26, max(0, w * ringFraction - 13)))
+                            .opacity(runner.output == nil ? 0 : 1)
+                    }
+                }
+                .frame(height: 26)
+                HStack {
+                    Text("\(Int(band.floorBpm.rounded()))")
+                    Spacer()
+                    Text("\(Int(band.ceilingBpm.rounded()))")
+                }
+                .font(GooseStyle.label).monospacedDigit().foregroundStyle(StrandPalette.textSecondary)
+                .padding(.horizontal, NoopMetrics.space6)
+            }
+        }
+    }
+
+    private var bandColor: Color {
+        guard hasReading, let position = runner.output?.position else { return GooseHue.plain.mid }
+        switch position {
+        case .inBand: return GooseHue.oxygen.strong
+        case .below:  return GooseHue.oxygen.mid
+        case .above:  return GooseHue.heart.strong
+        }
+    }
+
+    /// Time held in band, filling toward an hour.
+    private var heldRow: some View {
+        HStack(spacing: NoopMetrics.rowSpacing) {
+            Text("Time in band").font(GooseStyle.label).foregroundStyle(StrandPalette.textSecondary)
+            GooseCompareBar(heldFraction, color: GooseHue.oxygen.strong, height: 12)
+            Text(LiveSessionSummarySheet.clock(runner.output?.inBandSeconds ?? 0))
+                .font(GooseStyle.name).monospacedDigit().foregroundStyle(StrandPalette.textPrimary)
+        }
+    }
+    #else
+    private var screen: some View {
+        VStack(spacing: 0) {
+            header
+                .padding(.top, NoopMetrics.space6)
+            Spacer()
+            ring
+            Text(guardianLine)
+                .font(StrandFont.subhead)
+                .foregroundStyle(StrandPalette.textSecondary)
+                .multilineTextAlignment(.center)
+                .padding(.top, NoopMetrics.space6)
+                .padding(.horizontal, NoopMetrics.space6)
+            chargeSentence
+                .padding(.top, NoopMetrics.space3)
+                .padding(.horizontal, NoopMetrics.space6)
+            Spacer()
+            NoopButton("End session", systemImage: "stop.fill", kind: .destructive, fullWidth: true) {
+                endSession()
+            }
+        }
+        .screenPadding()
+        .padding(.vertical, NoopMetrics.space6)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(StrandPalette.surfaceBase.ignoresSafeArea())
+        #if os(macOS)
+        .frame(minWidth: 480, minHeight: 640)
+        #endif
+    }
+    #endif
+
     // MARK: - Header
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("SILENT GUARDIAN")
+            #if os(iOS)
+            Text("Silent guardian").font(GooseStyle.label).foregroundStyle(StrandPalette.textSecondary)
+            #else
+            Text(String(localized: "SILENT GUARDIAN").labelCased)
                 .font(StrandFont.overline).tracking(StrandFont.overlineTracking)
                 .foregroundStyle(StrandPalette.metricCyan)
+            #endif
             HStack(spacing: NoopMetrics.space2) {
                 Text("Live Session")
-                    .font(StrandFont.title1).foregroundStyle(StrandPalette.textPrimary)
+                    #if os(iOS)
+                    .font(GooseStyle.screenTitle)
+                    .accessibilityAddTraits(.isHeader)
+                    #else
+                    .font(StrandFont.title1)
+                    #endif
+                    .foregroundStyle(StrandPalette.textPrimary)
                 betaPill
             }
         }
@@ -124,7 +244,7 @@ struct LiveSessionView: View {
 
     private var betaPill: some View {
         Text("BETA")
-            .font(StrandFont.overlineScaled(8.5)).tracking(1.2)
+            .font(StrandFont.overlineScaled(8.5)).tracking(StrandFont.labelTracking(1.2))
             .foregroundStyle(StrandPalette.textSecondary)
             .padding(.horizontal, 8).padding(.vertical, 2.5)
             .background(Capsule().fill(StrandPalette.surfaceInset)
@@ -302,10 +422,74 @@ struct LiveSessionSummarySheet: View {
     @AppStorage(CardAppearancePrefs.opacityKey) private var cardOpacityPercent = CardAppearancePrefs.defaultPercent
     private var cardOpacity: Double { max(0, min(1, Double(cardOpacityPercent) / 100)) }
 
+    #if os(iOS)
+    var body: some View {
+        let hero: CharacterMood = row.inBandSec + row.belowSec + row.aboveSec < 300 ? .steady
+            : row.inBandSec >= max(row.belowSec, row.aboveSec) ? .party : .steady
+        let most = max(row.inBandSec, row.belowSec, row.aboveSec, 1)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: NoopMetrics.space4) {
+                Text("Session summary").font(GooseStyle.screenTitle).foregroundStyle(StrandPalette.textPrimary)
+                    .accessibilityAddTraits(.isHeader)
+                VStack(alignment: .leading, spacing: 0) {
+                    LiveScene(mood: hero, height: 190)
+                    Text(Self.verdict(row: row)).font(GooseStyle.cardTitle).foregroundStyle(StrandPalette.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(GooseStyle.blockPadding)
+                }
+                .background(GooseHue.plain.pale)
+                .clipShape(RoundedRectangle(cornerRadius: GooseStyle.heroRadius, style: .continuous))
+                VStack(spacing: NoopMetrics.space3) {
+                    gooseBand("In band", row.inBandSec, most, GooseHue.oxygen.strong)
+                    gooseBand("Below band", row.belowSec, most, GooseHue.oxygen.mid)
+                    gooseBand("Above band", row.aboveSec, most, GooseHue.heart.strong)
+                }
+                .gooseBlock(.oxygen)
+                VStack(spacing: NoopMetrics.space3) {
+                    gooseLine("Cues sent", cueLine)
+                    Divider().overlay(GooseStyle.track)
+                    gooseLine("Band", "\(Int(row.floorBpm.rounded()))–\(Int(row.ceilingBpm.rounded())) bpm")
+                }
+                .gooseBlock()
+                if let n = guardedCount, n > 0 {
+                    Text(n == 1 ? String(localized: "1 session guarded") : String(localized: "\(n) sessions guarded"))
+                        .font(GooseStyle.caption).foregroundStyle(StrandPalette.textSecondary)
+                        .frame(maxWidth: .infinity)
+                }
+                Button("Done") { onDone() }.buttonStyle(WorkoutButtonStyle(kind: .dark))
+            }
+            .padding(.horizontal, NoopMetrics.screenHPadding)
+            .padding(.vertical, NoopMetrics.space6)
+        }
+        .background(StrandPalette.surfaceBase.ignoresSafeArea())
+    }
+
+    private func gooseBand(_ name: LocalizedStringKey, _ seconds: Double, _ most: Double, _ color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(name)
+                Spacer()
+                Text(Self.clock(seconds)).monospacedDigit()
+            }
+            .font(GooseStyle.name).foregroundStyle(StrandPalette.textPrimary)
+            GooseCompareBar(seconds / most, color: color, track: GooseStyle.trackOnHue, height: 20)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func gooseLine(_ name: LocalizedStringKey, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(name).font(GooseStyle.body).foregroundStyle(StrandPalette.textSecondary)
+            Spacer(minLength: NoopMetrics.space3)
+            Text(value).font(GooseStyle.name).foregroundStyle(StrandPalette.textPrimary).multilineTextAlignment(.trailing)
+        }
+        .accessibilityElement(children: .combine)
+    }
+    #else
     var body: some View {
         VStack(alignment: .leading, spacing: NoopMetrics.sectionSpacing) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("LIVE SESSION")
+                Text(String(localized: "LIVE SESSION").labelCased)
                     .font(StrandFont.overline).tracking(StrandFont.overlineTracking)
                     .foregroundStyle(StrandPalette.metricCyan)
                 Text("Session summary")
@@ -357,6 +541,7 @@ struct LiveSessionSummarySheet: View {
         .frame(minWidth: 420, minHeight: 520)
         #endif
     }
+    #endif
 
     // MARK: Rows
 

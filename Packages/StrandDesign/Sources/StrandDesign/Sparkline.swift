@@ -75,6 +75,26 @@ public struct Sparkline: View {
         StrandPalette.sample(stops: gradient.stops, at: 1.0)
     }
 
+    #if os(iOS)
+    /// Small rounded bars, the newest one solid. Long series are averaged down until a bar is a bar.
+    public var body: some View {
+        let shown = GooseGraph.thin(values.map { $0 }, to: 24)
+        let hue = GooseHue.closest(to: headColor)
+        let scale = range ?? GooseGraph.scale(values)
+        Canvas { ctx, size in
+            let step = size.width / CGFloat(max(1, shown.count)), bar = min(16, step * 0.72)
+            for (i, value) in shown.enumerated() {
+                guard let value else { continue }
+                let tall = max(min(bar, size.height), size.height * GooseGraph.fraction(value, in: scale))
+                let rect = CGRect(x: CGFloat(i) * step + (step - bar) / 2, y: size.height - tall, width: bar, height: tall)
+                ctx.fill(Path(roundedRect: rect, cornerRadius: bar / 2),
+                         with: .color(showsHead && i == shown.count - 1 ? hue.strong : hue.mid))
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(axSummary))
+    }
+    #else
     public var body: some View {
         GeometryReader { geo in
             let pts = points(in: geo.size)
@@ -147,6 +167,7 @@ public struct Sparkline: View {
             .accessibilityLabel(Text(axSummary))
         }
     }
+    #endif
 
     /// A spoken summary of the series for VoiceOver: count + latest/low/high,
     /// formatted via the same `valueFormat` closure so units match the call site.

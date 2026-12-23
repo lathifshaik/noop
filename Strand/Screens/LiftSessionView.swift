@@ -106,6 +106,9 @@ struct LiftSessionView: View {
     private func sheet(_ engine: LiftSessionEngine) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
+                #if os(iOS)
+                gooseSheet(engine)
+                #else
                 VStack(alignment: .leading, spacing: NoopMetrics.sectionGap) {
                     header(engine)
                     ForEach(Array(engine.plan.enumerated()), id: \.offset) { index, item in
@@ -116,6 +119,7 @@ struct LiftSessionView: View {
                 }
                 .padding(.horizontal, NoopMetrics.screenPadding)
                 .padding(.top, 18)
+                #endif
             }
             .onChange(of: engine.currentSlot) { slot in
                 // Follow the session down the sheet, but only when it moves on its own — scrolling
@@ -138,6 +142,180 @@ struct LiftSessionView: View {
         }
     }
 
+    #if os(iOS)
+    // MARK: - iPhone page
+
+    private func gooseSheet(_ engine: LiftSessionEngine) -> some View {
+        VStack(alignment: .leading, spacing: NoopMetrics.space3) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(session.programName ?? String(localized: "Session")).font(GooseStyle.screenTitle)
+                    .foregroundStyle(StrandPalette.textPrimary)
+                    .accessibilityAddTraits(.isHeader)
+                Text("\(engine.completedWorkingSets) of \(engine.plannedWorkingSets) sets done").font(GooseStyle.name)
+                    .foregroundStyle(StrandPalette.textSecondary)
+            }
+            .padding(.horizontal, NoopMetrics.space1)
+            LiftProgressTrack(done: engine.completedWorkingSets, total: engine.plannedWorkingSets)
+            ForEach(Array(engine.plan.enumerated()), id: \.offset) { index, item in
+                gooseExercise(engine, index: index, item: item)
+            }
+            let canAdd = engine.plan.count < LiftSessionEngine.maxExercises
+            Button { addingExercise = true } label: { Label("Add exercise", systemImage: "plus") }
+                .buttonStyle(LiftButtonStyle(kind: .light))
+                .disabled(!canAdd)
+            LiftCaption("Grey numbers are your targets or last time. Tap a set number to make it a warm-up. Tap a tick to redo a set.")
+                .padding(.horizontal, NoopMetrics.space1)
+        }
+        .padding(.horizontal, NoopMetrics.screenHPadding)
+        .padding(.top, NoopMetrics.space8)
+        .padding(.bottom, NoopMetrics.space5)
+    }
+
+    private func gooseExercise(_ engine: LiftSessionEngine, index: Int, item: LiftPlanItem) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(item.exercise).font(GooseStyle.factNumber).foregroundStyle(StrandPalette.textPrimary)
+                    .accessibilityAddTraits(.isHeader)
+                LiftCaption(verbatim: LiftMuscleSummary.line(primary: item.primaryMuscle,
+                                                             secondaries: item.secondaryMuscles))
+            }
+            .padding(.horizontal, 6)
+            if let note = item.note, !note.isEmpty {
+                Text(note).font(GooseStyle.caption).foregroundStyle(StrandPalette.textPrimary).lineLimit(4)
+                    .padding(NoopMetrics.space3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(GooseHue.warm.pale, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .padding(.horizontal, 6)
+            }
+            LiftSetHeads(weight: weightHeading).padding(.top, 6)
+            ForEach(engine.slots(forExercise: index), id: \.self) { slot in
+                gooseSet(engine, slot: slot)
+                if isRestingAfter(engine, slot: slot) {
+                    LiftRestBand(total: item.restSec) { engine.restRemaining(now: $0) ?? 0 }
+                }
+            }
+            LiftSetCount(exercise: item.exercise,
+                         canAdd: item.targetSets < LiftSessionEngine.maxSetsPerExercise,
+                         canRemove: engine.canRemoveSet(fromExercise: index),
+                         add: { session.addSet(toExercise: index) },
+                         remove: { session.removeSet(fromExercise: index) })
+        }
+        .gooseBlock(padding: 12)
+        .id(index)
+    }
+
+    private func gooseSet(_ engine: LiftSessionEngine, slot: LiftSlot) -> some View {
+        let tone: LiftSetTone = engine.stage == .working(slot) ? .working
+            : engine.recordedSet(for: slot) != nil ? .done : .pending
+        return LiftSetLine(number: slot.setIndex, warmup: isWarmup(slot), tone: tone,
+                           onNumber: { toggleWarmup(slot) }) {
+            gooseCell(weightHeading, unitSystem == .imperial ? String(localized: "Lb") : String(localized: "Kg"),
+                      slot, .weight(slot), weightBinding(slot), ghostWeight(slot), tone)
+            gooseCell("Reps", String(localized: "Reps"), slot, .reps(slot), repsBinding(slot), ghostReps(slot), tone)
+            gooseCell("RPE", String(localized: "RPE"), slot, .rpe(slot), rpeBinding(slot),
+                      ghostRpe(engine, slot: slot), tone)
+        } mark: {
+            LiftTick(tone: tone) { session.start(slot) }
+        }
+    }
+
+    private func gooseCell(_ heading: LocalizedStringKey, _ name: String, _ slot: LiftSlot, _ field: FocusTarget,
+                           _ text: Binding<String>, _ ghost: String, _ tone: LiftSetTone) -> some View {
+        LiftNumberCell(heading: heading, spoken: String(localized: "\(name), set \(slot.setIndex)"), ghost: ghost,
+                       text: text, focus: $focused, field: field, tone: tone)
+    }
+
+    private func controlBar(_ engine: LiftSessionEngine) -> some View {
+        LiftControlBar(action: actionLabel(engine), canUndo: engine.canUndo, undo: { session.undo() },
+                       advance: { session.advance() }, finish: openFinish) {
+            LiftBarFigure(label: "Session") { LiftRunningClock { $0 - engine.startTs } }
+            switch engine.stage {
+            case .working:
+                LiftBarFigure(label: "This set") { LiftRunningClock { $0 - engine.stageStartedAt } }
+            case .resting:
+                LiftBarFigure(label: "Rest period") { LiftRunningClock { engine.restRemaining(now: $0) ?? 0 } }
+            case .warmup, .finished:
+                LiftBarFigure(label: "Warm-up") { LiftRunningClock { $0 - engine.stageStartedAt } }
+            }
+            LiftBarFigure(label: "Heart rate") { LiftHeartRate(style: .plain) }
+        }
+    }
+
+    private func openFinish() {
+        unfinishedChoice = nil
+        programChoice = nil
+        setCountChanges = []
+        showingFinish = true
+    }
+
+    private var finishSheet: some View {
+        let unfinished = session.unfinishedSlots.count
+        let added = addedExercises
+        let asksAboutProgram = !setCountChanges.isEmpty || !added.isEmpty
+        let answered = (unfinished == 0 || unfinishedChoice != nil)
+            && (!asksAboutProgram || programChoice != nil)
+        return LiftPage(title: Text("Finish session"),
+                        subtitle: Text("One number for the whole session, so a leg day can be compared with a run.")) {
+            VStack(alignment: .leading, spacing: NoopMetrics.space3) {
+                LiftEffortPicker(text: $sessionRpeText) {
+                    TextField("–", text: $sessionRpeText).focused($focused, equals: .sessionRpe)
+                }
+                LiftCaption("This is session RPE. Multiplied by the session's length it gives session load, the one figure that compares across completely different training.")
+            }
+            .gooseBlock(.effort, radius: GooseStyle.heroRadius)
+
+            if unfinished > 0 {
+                LiftUnfinishedBlock(count: unfinished, savesNothing: unfinishedChoice == .discard
+                    && !LiftSessionController.anyPerformed(session.setsToSave(completingUnfinished: false))) {
+                    LiftChoice(label: "Unfinished sets",
+                               options: [(UnfinishedChoice.complete, "Complete them"), (.discard, "Discard them")],
+                               selection: $unfinishedChoice)
+                }
+            }
+            if asksAboutProgram {
+                VStack(alignment: .leading, spacing: NoopMetrics.space3) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Program").font(GooseStyle.name)
+                        Text(programQuestion(countsChanged: !setCountChanges.isEmpty, exercisesAdded: !added.isEmpty))
+                            .font(GooseStyle.body).fixedSize(horizontal: false, vertical: true)
+                    }
+                    .foregroundStyle(StrandPalette.textPrimary)
+                    ForEach(setCountChanges, id: \.itemId) {
+                        LiftProgramChange(exercise: $0.exercise, before: $0.from, after: $0.to)
+                    }
+                    ForEach(Array(added.enumerated()), id: \.offset) { _, line in
+                        LiftProgramChange(exercise: line.exercise, before: nil, after: line.targetSets)
+                    }
+                    LiftChoice(label: "Program",
+                               options: [(ProgramChoice.update, "Update program"), (.keep, "Keep as it was")],
+                               selection: $programChoice)
+                }
+                .gooseBlock()
+            }
+
+            Button("Save session") { Task { await save() } }
+                .buttonStyle(LiftButtonStyle(height: 58))
+                .disabled(saving || !answered)
+            if !answered { LiftCaption("Choose an option above to save.").padding(.horizontal, NoopMetrics.space1) }
+
+            LiftDeleteButton(title: "Discard session") { confirmingDiscard = true }
+                .disabled(saving)
+                .confirmationDialog("Discard this session?", isPresented: $confirmingDiscard,
+                                    titleVisibility: .visible) {
+                    Button("Discard", role: .destructive) {
+                        session.discard()
+                        showingFinish = false
+                    }
+                    Button("Keep going", role: .cancel) { }
+                } message: {
+                    Text("\(engine?.completedWorkingSets ?? 0) recorded sets will be thrown away. Nothing is saved and no workout is created.")
+                }
+        }
+        .presentationDragIndicator(.visible)
+        .keyboardDoneToolbar($focused)
+        .task { await loadSetCountChanges() }
+    }
+    #else
     /// Add an exercise the program does not have — at the END of the sheet, after everything planned,
     /// because that is where it goes: the program's lines keep their order, and the new one is tapped to
     /// start whenever the lifter gets to it (Utku, 21 Sep 2026). Finishing asks whether the program keeps
@@ -270,6 +448,8 @@ struct LiftSessionView: View {
         .padding(.horizontal, 8)
     }
 
+    #endif
+
     /// Width of the set-number column, shared by the heading and every row so the number sits
     /// directly under its label.
     ///
@@ -279,6 +459,7 @@ struct LiftSessionView: View {
     /// ten languages, and a wrapped heading breaks the column alignment for every row beneath it.
     static let setColumnWidth: CGFloat = 34
 
+    #if !os(iOS)
     /// Width of the trailing tick column. Mirrored by a clear spacer in the heading row so the four
     /// labels sit over the four things they name.
     private static let tickColumnWidth: CGFloat = 30
@@ -289,12 +470,14 @@ struct LiftSessionView: View {
                 .frame(width: Self.setColumnWidth, alignment: .center)
             Text(weightHeading).strandOverline().frame(maxWidth: .infinity, alignment: .leading)
             Text("Reps").strandOverline().frame(maxWidth: .infinity, alignment: .leading)
-            Text("RPE").strandOverline().frame(maxWidth: .infinity, alignment: .leading)
+            Text(String(localized: "RPE").labelCased).strandOverline().frame(maxWidth: .infinity, alignment: .leading)
             Color.clear.frame(width: Self.tickColumnWidth)
         }
         .lineLimit(1)
         .minimumScaleFactor(0.8)
     }
+
+    #endif
 
     private var weightHeading: LocalizedStringKey {
         unitSystem == .imperial ? "Lb" : "Kg"
@@ -302,6 +485,7 @@ struct LiftSessionView: View {
 
     // MARK: - One set row
 
+    #if !os(iOS)
     private func setRow(_ engine: LiftSessionEngine, slot: LiftSlot) -> some View {
         let recorded = engine.recordedSet(for: slot)
         let isWorking = engine.stage == .working(slot)
@@ -360,6 +544,8 @@ struct LiftSessionView: View {
                     in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
+    #endif
+
     /// Warm-up state lives in the controller, so a mark survives the sheet being minimised and
     /// applies however the set was closed out — button, strap, or the minimised bar.
     private func isWarmup(_ slot: LiftSlot) -> Bool { session.isWarmup(slot) }
@@ -368,6 +554,7 @@ struct LiftSessionView: View {
         session.setWarmup(slot, !session.isWarmup(slot))
     }
 
+    #if !os(iOS)
     /// Green = working now, faint = done, clear = still to come.
     ///
     /// Deliberately no amber case. Tinting the just-finished SET amber said the wrong thing: the set
@@ -379,11 +566,14 @@ struct LiftSessionView: View {
         return .clear
     }
 
+    #endif
+
     private func isRestingAfter(_ engine: LiftSessionEngine, slot: LiftSlot) -> Bool {
         if case .resting(let s, _) = engine.stage { return s == slot }
         return false
     }
 
+    #if !os(iOS)
     /// The running rest, drawn as an amber band sitting BETWEEN the set that ended and the set that
     /// follows — which is literally where a rest is.
     ///
@@ -425,6 +615,8 @@ struct LiftSessionView: View {
             .focused($focused, equals: field)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
+
+    #endif
 
     // MARK: - Ghost values
     //
@@ -532,6 +724,7 @@ struct LiftSessionView: View {
 
     // MARK: - The control bar
 
+    #if !os(iOS)
     private func controlBar(_ engine: LiftSessionEngine) -> some View {
         VStack(spacing: NoopMetrics.rowSpacing) {
             HStack(spacing: 14) {
@@ -623,6 +816,8 @@ struct LiftSessionView: View {
         }
     }
 
+    #endif
+
     private func actionLabel(_ engine: LiftSessionEngine) -> LocalizedStringKey {
         switch engine.stage {
         case .warmup:   return "Start first set"
@@ -634,6 +829,7 @@ struct LiftSessionView: View {
 
     // MARK: - Finish
 
+    #if !os(iOS)
     private var finishSheet: some View {
         let unfinished = session.unfinishedSlots.count
         let asksAboutProgram = !setCountChanges.isEmpty || !addedExercises.isEmpty
@@ -698,11 +894,7 @@ struct LiftSessionView: View {
                 }
             }
         }
-        #if os(iOS)
-        .presentationDragIndicator(.visible)
-        #else
         .frame(width: 460, height: 420)
-        #endif
         .background(StrandPalette.surfaceBase)
         .keyboardDoneToolbar($focused)
         .task { await loadSetCountChanges() }
@@ -742,11 +934,14 @@ struct LiftSessionView: View {
         }
     }
 
+    #endif
+
     /// Exercises added during the session, which the program does not have yet.
     private var addedExercises: [LiftPlanItem] {
         session.engine?.plan.filter(\.addedInSession) ?? []
     }
 
+    #if !os(iOS)
     /// Set counts changed with ⊕/⊖, and exercises added, during the session. The program keeps them only
     /// if asked to — one answer for all of them, listed so the lifter sees what "update" would write.
     private var programCard: some View {
@@ -777,6 +972,8 @@ struct LiftSessionView: View {
             }
         }
     }
+
+    #endif
 
     /// The program question, worded for what actually changed.
     private func programQuestion(countsChanged: Bool, exercisesAdded: Bool) -> LocalizedStringKey {

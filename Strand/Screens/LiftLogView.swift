@@ -44,12 +44,16 @@ struct LiftLogView: View {
             subtitle: "Build a program once, then tap through it at the gym. Kept on \(Platform.deviceNounPhrase).",
             onRefresh: { await load() }
         ) {
+            #if os(iOS)
+            goosePage
+            #else
             VStack(alignment: .leading, spacing: NoopMetrics.sectionGap) {
                 headerCard
                 programsSection
                 weekSection
                 historySection
             }
+            #endif
         }
         // Also on a saved session: the session sheet lives above this screen and cannot tell it
         // directly, and a save does not always bump `refreshSeq`.
@@ -67,6 +71,73 @@ struct LiftLogView: View {
         }
     }
 
+    #if os(iOS)
+    // MARK: - iPhone page
+
+    private var goosePage: some View {
+        VStack(alignment: .leading, spacing: NoopMetrics.space3) {
+            if !loaded {
+                ComingSoon(what: "Reading your programs…", symbol: "dumbbell")
+            } else if let first = programs.first {
+                LiftHeroProgram(program: first, running: session.isActive,
+                                start: { Task { await start(first) } }, edit: { edit(first) })
+                otherPrograms
+            } else {
+                LiftEmptyBlock(title: "No programs yet",
+                               text: "A program is a name and an ordered list of exercises with your targets: working sets, reps, weight, rest and your own technique note.")
+            }
+            LiftButtonPair {
+                Button("New program") { editing = ProgramEditTarget(id: "new", program: nil) }
+                Button("Import") { importing = true }
+            }
+            .buttonStyle(LiftButtonStyle(kind: .light))
+
+            GooseSectionTitle("Sets per muscle", note: String(localized: "Last 7 days, estimated"))
+            if weekCounts.values.contains(where: { $0 > 0 }) {
+                LiftWeekBlock(counts: weekCounts)
+            } else if loaded {
+                LiftEmptyBlock(text: "Once you've logged a session, this shows how many sets each muscle got this week, against what the research associates with growth.")
+            }
+
+            GooseSectionTitle("Sessions", note: String(localized: "Recent"))
+            if history.isEmpty, loaded {
+                LiftEmptyBlock(text: "Finished sessions land here, with every set you logged.")
+            }
+            LazyVStack(spacing: NoopMetrics.space2) {
+                ForEach(Array(history.enumerated()), id: \.element.id) { index, session in
+                    Button { viewing = SessionDetailTarget(id: session.id, session: session) } label: {
+                        LiftHistoryRow(session: session, hue: index.isMultiple(of: 2) ? .effort : .warm)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            LiftHeartNote("Lifting adds volume and set counts. It never changes your Effort, which stays measured from heart rate.")
+        }
+    }
+
+    /// Two to a row, or one when the text is large.
+    private var otherPrograms: some View {
+        let rest = Array(programs.dropFirst())
+        return ForEach(Array(stride(from: 0, to: rest.count, by: 2)), id: \.self) { i in
+            LiftButtonPair {
+                programTile(rest[i], hue: (i / 2).isMultiple(of: 2) ? .effort : .warm)
+                if i + 1 < rest.count {
+                    programTile(rest[i + 1], hue: (i / 2).isMultiple(of: 2) ? .warm : .effort)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func programTile(_ program: LiftProgramRow, hue: GooseHue) -> some View {
+        LiftProgramTile(program: program, hue: hue, running: session.isActive,
+                        start: { Task { await start(program) } }, edit: { edit(program) })
+    }
+
+    private func edit(_ program: LiftProgramRow) {
+        editing = ProgramEditTarget(id: program.id, program: program)
+    }
+    #else
     // MARK: - Header
 
     private var headerCard: some View {
@@ -181,6 +252,8 @@ struct LiftLogView: View {
         }
     }
 
+    #endif
+
     // MARK: - Start a session
 
     /// Flatten a program into the plan the session runs. The plan is SNAPSHOT at start: editing or
@@ -218,6 +291,7 @@ struct LiftLogView: View {
         session.start(plan: plan, programId: program.id, programName: program.name)
     }
 
+    #if !os(iOS)
     // MARK: - This week, per muscle
 
     private var weekSection: some View {
@@ -355,6 +429,8 @@ struct LiftLogView: View {
             }
         }
     }
+
+    #endif
 
     // MARK: - Load
 

@@ -175,6 +175,55 @@ struct AddDeviceWizard: View {
     }
 
     var body: some View {
+        layout
+        // Stop whichever scan is live whenever the sheet goes away (belt-and-braces alongside the
+        // per-transition stops below) so neither central keeps scanning after dismiss.
+        .onDisappear { stopAllScans() }
+        // After adding, offer to make the new device active (generic non-Oura paths only).
+        .alert("Make this your active device?",
+               isPresented: $askMakeActive) {
+            Button("Not now", role: .cancel) { finishAdd(makeActive: false) }
+            Button("Make active") { finishAdd(makeActive: true) }
+        } message: {
+            Text("Make \(confirmName) your active device now? It will provide your live data. You can change this any time.")
+        }
+        // The SECOND irreversible gate (after the consent tick): the destructive "Take over this ring?"
+        // confirm. Tapping Take over grants adopt consent + registers the ring active (the live source then
+        // runs the one-time key install), and moves the wizard to its honest Adopting step. Cancel returns.
+        .alert("Take over this ring?", isPresented: $ouraConfirmAdopt) {
+            Button("Cancel", role: .cancel) { }
+            Button("Take over", role: .destructive) { commitOuraAdopt() }
+        } message: {
+            deviceText("NOOP will install its own key on the ring and become its owner. The Oura app will no longer control this ring. This is intended and it cannot be undone from NOOP.")
+        }
+        // Drive the Adopting step to success (the live source reached streaming -> close the wizard) or to a
+        // REACHABLE honest Failed step (the live source announced needs-pairing). Only acts while Adopting,
+        // so a later steady-state needs-pairing on the device card never reopens this.
+        .onChange(of: model.ouraAdoptPhase) { phase in
+            guard type == .oura, ouraStep == .adopting else { return }
+            switch phase {
+            case .streaming:        stopAllScans(); onClose()   // adoption complete: the ring is the live source now
+            case .failed:           ouraStep = .failed
+            case .idle, .installingKey: break
+            }
+        }
+        .onChange(of: model.ouraNeedsPairing) { msg in
+            // A needs-pairing message during the Adopting step is an honest failure too (covers the no-ack /
+            // ack!=OK paths that surface via needsPairing rather than a phase flip alone).
+            guard type == .oura, ouraStep == .adopting, msg != nil else { return }
+            ouraStep = .failed
+        }
+    }
+
+    @ViewBuilder private var layout: some View {
+        #if os(iOS)
+        pageLayout
+        #else
+        sheetLayout
+        #endif
+    }
+
+    private var sheetLayout: some View {
         VStack(spacing: 0) {
             header
             Divider().overlay(StrandPalette.hairline)
@@ -196,50 +245,9 @@ struct AddDeviceWizard: View {
                 .padding(20)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            #if os(iOS)
-            // #697/#horizontal-swipe parity, see ScreenScaffold.
-            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-            #endif
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(StrandPalette.surfaceBase)
-        // Stop whichever scan is live whenever the sheet goes away (belt-and-braces alongside the
-        // per-transition stops below) so neither central keeps scanning after dismiss.
-        .onDisappear { stopAllScans() }
-        // After adding, offer to make the new device active (generic non-Oura paths only).
-        .alert("Make this your active device?",
-               isPresented: $askMakeActive) {
-            Button("Not now", role: .cancel) { finishAdd(makeActive: false) }
-            Button("Make active") { finishAdd(makeActive: true) }
-        } message: {
-            Text("Make \(confirmName) your active device now? It will provide your live data. You can change this any time.")
-        }
-        // The SECOND irreversible gate (after the consent tick): the destructive "Take over this ring?"
-        // confirm. Tapping Take over grants adopt consent + registers the ring active (the live source then
-        // runs the one-time key install), and moves the wizard to its honest Adopting step. Cancel returns.
-        .alert("Take over this ring?", isPresented: $ouraConfirmAdopt) {
-            Button("Cancel", role: .cancel) { }
-            Button("Take over", role: .destructive) { commitOuraAdopt() }
-        } message: {
-            Text("NOOP will install its own key on the ring and become its owner. The Oura app will no longer control this ring. This is intended and it cannot be undone from NOOP.")
-        }
-        // Drive the Adopting step to success (the live source reached streaming -> close the wizard) or to a
-        // REACHABLE honest Failed step (the live source announced needs-pairing). Only acts while Adopting,
-        // so a later steady-state needs-pairing on the device card never reopens this.
-        .onChange(of: model.ouraAdoptPhase) { phase in
-            guard type == .oura, ouraStep == .adopting else { return }
-            switch phase {
-            case .streaming:        stopAllScans(); onClose()   // adoption complete: the ring is the live source now
-            case .failed:           ouraStep = .failed
-            case .idle, .installingKey: break
-            }
-        }
-        .onChange(of: model.ouraNeedsPairing) { msg in
-            // A needs-pairing message during the Adopting step is an honest failure too (covers the no-ack /
-            // ack!=OK paths that surface via needsPairing rather than a phase flip alone).
-            guard type == .oura, ouraStep == .adopting, msg != nil else { return }
-            ouraStep = .failed
-        }
     }
 
     // MARK: Header
@@ -321,6 +329,124 @@ struct AddDeviceWizard: View {
         }
     }
 
+    // MARK: iPhone layout
+    //
+    // The same steps, scans and gates as above. Only what each step looks like lives in DeviceAddPage.
+
+    #if os(iOS)
+    private var stepIndex: Int {
+        if type == .oura {
+            switch ouraStep {
+            case .gate, .prep: return 1
+            case .pick:        return 2
+            case .confirm, .adopting, .failed: return 3
+            }
+        }
+        switch step {
+        case .type:    return 0
+        case .prep:    return 1
+        case .pick:    return 2
+        case .confirm: return 3
+        }
+    }
+
+    private var pageLayout: some View {
+        DeviceAddPage(step: stepIndex, onBack: showBack ? { goBack() } : nil,
+                      onClose: { stopAllScans(); onClose() }) {
+            if type == .oura { ouraPage } else { stepPage }
+        }
+    }
+
+    @ViewBuilder private var stepPage: some View {
+        switch step {
+        case .type:
+            DeviceAddHeading(step: 0, title: "What are you adding?", note: String(localized: "Tap one to start."))
+            DeviceTypePicker(chosen: type) { choose($0) }
+        case .prep:
+            if let type { prepPage(type) }
+        case .pick:
+            DeviceAddHeading(step: 2, title: "Pick your device", note: String(localized: "Tap the one that's yours."))
+            pickStep
+        case .confirm:
+            DeviceAddHeading(step: 3, title: "Name and confirm", note: String(localized: "You can rename it later."))
+            DeviceNameBlock(found: confirmAdvertisedName, brand: confirmBrand, rssi: confirmRSSI,
+                            name: $nameDraft) { askMakeActive = true }
+        }
+    }
+
+    @ViewBuilder private func prepPage(_ type: DeviceType) -> some View {
+        DeviceAddHeading(step: 1, title: "Get it ready", note: typeTitle(type))
+        if type.isWhoop {
+            SettingsWarning(title: String(localized: "Your WHOOP only talks to one phone at a time."),
+                            text: String(localized: "Force-quit the official WHOOP app first, or pairing may fail."),
+                            symbol: "exclamationmark.triangle")
+        }
+        DevicePrepBlock(steps: prepInstructions(type), scan: "Scan",
+                        spoken: String(localized: "Scan for \(typeTitle(type))")) {
+            startScan(for: type)
+            step = .pick
+        }
+        if type == .whoop5mg {
+            SettingsNote(String(localized: "WHOOP 5.0 / MG supports live data and strap history. Protocol-research tools are available separately in Test Centre."))
+        } else if type.isExperimental {
+            SettingsNote(String(localized: "Experimental, best-effort support. We're still testing these, so they might not connect on every device. They never make up data, and they'll tell you honestly when live isn't possible."))
+        }
+    }
+
+    @ViewBuilder private var ouraPage: some View {
+        switch ouraStep {
+        case .gate:
+            if ouraAdvancedKeyMode {
+                DeviceAddHeading(step: 1, title: "Advanced: use your own key", note: String(localized: "Power users only."))
+                DeviceRingKey(key: $ouraKeyDraft, valid: ouraKeyBytes != nil, onScan: scanForRing) {
+                    ouraAdvancedKeyMode = false
+                    ouraKeyDraft = ""
+                }
+            } else {
+                DeviceAddHeading(step: 1, title: "Oura ring", note: String(localized: "Take it over locally. Beta."))
+                DeviceRingGate(agreed: $ouraConsented, onContinue: { ouraStep = .prep },
+                               onImport: { stopAllScans(); onClose() },
+                               onKey: { ouraAdvancedKeyMode = true })
+            }
+        case .prep:
+            DeviceAddHeading(step: 1, title: "Get your ring ready",
+                             note: String(localized: "Reset it in the Oura app first, then scan."))
+            SettingsWarning(title: String(localized: "A ring talks to one owner at a time."),
+                            text: String(localized: "If the Oura app is still running it will hold the ring and adoption will fail. Force-quit Oura, then scan."),
+                            symbol: "exclamationmark.triangle")
+            DevicePrepBlock(steps: prepInstructions(.oura), hue: .rest, scan: "Scan for your ring",
+                            spoken: String(localized: "Scan for your Oura ring"), action: scanForRing)
+        case .pick:
+            DeviceAddHeading(step: 2, title: "Pick the ring", note: String(localized: "Tap the one that's yours."))
+            ouraPickFace
+        case .confirm:
+            let gen = pickedOura?.gen ?? .gen3
+            DeviceAddHeading(step: 3, title: "Your ring", note: nil)
+            DeviceRingConfirm(ring: gen.displayName, reads: ouraCapabilityRows(for: gen), name: $nameDraft,
+                              ownKey: ouraAdvancedKeyMode, onConnect: { finishAdvancedOura() },
+                              onTakeOver: { ouraConfirmAdopt = true })
+        case .adopting:
+            DeviceAddHeading(step: 3, title: "Taking over your ring", note: nil)
+            DeviceRingWorking()
+        case .failed:
+            DeviceAddHeading(step: 3, title: "Could not take over", note: nil)
+            DeviceRingFailed(reason: model.ouraNeedsPairing, onRetry: {
+                pickedOura = nil
+                ouraScanner.scan()
+                ouraStep = .pick
+            }, onImport: {
+                ouraScanner.stop()
+                onClose()
+            })
+        }
+    }
+
+    private func scanForRing() {
+        startScan(for: .oura)
+        ouraStep = .pick
+    }
+    #endif
+
     // MARK: Step 1 — type picker
 
     @ViewBuilder private var typeStep: some View {
@@ -361,21 +487,7 @@ struct AddDeviceWizard: View {
 
     private func typeRow(_ t: DeviceType, icon: String, title: String, subtitle: String) -> some View {
         Button {
-            type = t
-            nameDraft = ""
-            // The Oura factory-reset-and-adopt gate is destructive, so every fresh entry into the Oura flow
-            // re-requires the irreversible-consent tick and clears any stale Advanced-key / adopt state, and
-            // enters the Oura sub-flow at its gate rather than the generic prep step.
-            if t == .oura {
-                ouraConsented = false
-                ouraAdvancedKeyMode = false
-                ouraKeyDraft = ""
-                ouraConfirmAdopt = false
-                pickedOura = nil
-                ouraStep = .gate
-            } else {
-                step = .prep
-            }
+            choose(t)
         } label: {
             HStack(spacing: 14) {
                 Image(systemName: icon)
@@ -401,6 +513,24 @@ struct AddDeviceWizard: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(title). \(subtitle)")
+    }
+
+    private func choose(_ t: DeviceType) {
+        type = t
+        nameDraft = ""
+        // The Oura factory-reset-and-adopt gate is destructive, so every fresh entry into the Oura flow
+        // re-requires the irreversible-consent tick and clears any stale Advanced-key / adopt state, and
+        // enters the Oura sub-flow at its gate rather than the generic prep step.
+        if t == .oura {
+            ouraConsented = false
+            ouraAdvancedKeyMode = false
+            ouraKeyDraft = ""
+            ouraConfirmAdopt = false
+            pickedOura = nil
+            ouraStep = .gate
+        } else {
+            step = .prep
+        }
     }
 
     // MARK: Step 2 — type-specific prep + guidance
@@ -1500,6 +1630,13 @@ private struct WhoopPickList: View {
     let onRescan: () -> Void
 
     var body: some View {
+        #if os(iOS)
+        DeviceFinder(searching: true, found: ble.discoveredWhoops.map { strap in
+            DeviceFound(id: strap.uuid, name: strap.name.isEmpty ? "WHOOP" : strap.name, note: "WHOOP",
+                        rssi: strap.rssi) { onSelect(strap) }
+        }, hint: String(localized: "Not showing up? The official WHOOP app may still be holding it. Force-quit that app, then tap Rescan."),
+                     onRescan: onRescan)
+        #else
         VStack(alignment: .leading, spacing: NoopMetrics.gap) {
             ScanStatusBar(searching: true, onRescan: onRescan)
             let found = ble.discoveredWhoops.sorted { $0.rssi > $1.rssi }
@@ -1515,6 +1652,7 @@ private struct WhoopPickList: View {
                 }
             }
         }
+        #endif
     }
 }
 
@@ -1526,6 +1664,12 @@ private struct HRPickList: View {
     let onRescan: () -> Void
 
     var body: some View {
+        #if os(iOS)
+        DeviceFinder(searching: scanner.scanning, found: scanner.discovered.map { strap in
+            DeviceFound(id: strap.id.uuidString, name: strap.name, note: brandGuess(from: strap.name),
+                        rssi: strap.rssi) { onSelect(strap) }
+        }, onRescan: onRescan)
+        #else
         VStack(alignment: .leading, spacing: NoopMetrics.gap) {
             ScanStatusBar(searching: scanner.scanning, onRescan: onRescan)
             if scanner.discovered.isEmpty {
@@ -1540,6 +1684,7 @@ private struct HRPickList: View {
                 }
             }
         }
+        #endif
     }
 
     private func brandGuess(from name: String) -> String {
@@ -1555,6 +1700,12 @@ private struct FTMSPickList: View {
     let onRescan: () -> Void
 
     var body: some View {
+        #if os(iOS)
+        DeviceFinder(searching: scanner.scanning, found: scanner.discovered.map { machine in
+            DeviceFound(id: machine.id.uuidString, name: machine.name, note: String(localized: "Gym equipment"),
+                        rssi: machine.rssi) { onSelect(machine) }
+        }, onRescan: onRescan)
+        #else
         VStack(alignment: .leading, spacing: NoopMetrics.gap) {
             ScanStatusBar(searching: scanner.scanning, onRescan: onRescan)
             if scanner.discovered.isEmpty {
@@ -1569,6 +1720,7 @@ private struct FTMSPickList: View {
                 }
             }
         }
+        #endif
     }
 }
 
@@ -1580,6 +1732,12 @@ private struct HuamiPickList: View {
     let onRescan: () -> Void
 
     var body: some View {
+        #if os(iOS)
+        DeviceFinder(searching: scanner.scanning, found: scanner.discovered.map { dev in
+            DeviceFound(id: dev.id.uuidString, name: dev.name, note: String(localized: "Experimental"),
+                        rssi: dev.rssi) { onSelect(dev) }
+        }, onRescan: onRescan)
+        #else
         VStack(alignment: .leading, spacing: NoopMetrics.gap) {
             ScanStatusBar(searching: scanner.scanning, onRescan: onRescan)
             if scanner.discovered.isEmpty {
@@ -1592,6 +1750,7 @@ private struct HuamiPickList: View {
                 }
             }
         }
+        #endif
     }
 }
 
@@ -1610,6 +1769,18 @@ private struct OuraPickList: View {
     let onUseImport: () -> Void
 
     var body: some View {
+        #if os(iOS)
+        if let msg = scanner.needsPairing {
+            DeviceRingRefused(reason: msg, searching: scanner.scanning, onRescan: onRescan, onImport: onUseImport)
+        } else {
+            DeviceFinder(searching: scanner.scanning, found: scanner.discovered.map { ring in
+                DeviceFound(id: ring.id.uuidString, name: ring.name,
+                            note: String(localized: "\(ring.detectedGen?.displayName ?? String(localized: "Oura ring")) · Beta"),
+                            rssi: ring.rssi) { onSelect(ring) }
+            }, hint: String(localized: "Not showing up? Make sure you reset the ring in the Oura app and force-quit it, then tap Rescan. A ring still owned by Oura will not list here."),
+                         hue: .rest, onRescan: onRescan)
+        }
+        #else
         VStack(alignment: .leading, spacing: NoopMetrics.gap) {
             ScanStatusBar(searching: scanner.scanning, onRescan: onRescan)
             if let msg = scanner.needsPairing {
@@ -1651,6 +1822,7 @@ private struct OuraPickList: View {
                 }
             }
         }
+        #endif
     }
 }
 

@@ -497,6 +497,49 @@ struct TrendsReportSheet: View {
                          generatedOn: generatedOn, units: units)
     }
 
+    #if os(iOS)
+    var body: some View {
+        let rpt = report
+        ScrollView {
+            VStack(alignment: .leading, spacing: NoopMetrics.gap) {
+                HStack(alignment: .top, spacing: NoopMetrics.space3) {
+                    Text("Export trends report").font(GooseStyle.headline)
+                        .foregroundStyle(StrandPalette.textPrimary)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 0)
+                    GooseIconButton(symbol: "xmark", label: "Close") { dismiss() }
+                }
+                Text("A clean, shareable one-page PDF of your recovery, sleep, HRV, resting heart rate and strain over a date range. Saved on your \(Platform.deviceNoun). Nothing leaves the device.")
+                    .font(GooseStyle.body)
+                    .foregroundStyle(StrandPalette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                TrendsPills(items: ReportRange.allCases, selection: $range) { $0.label }
+                GooseSectionTitle("Preview", note: range.longName)
+                page(for: rpt)
+                    .scaleEffect(0.5, anchor: .topLeading)
+                    .frame(width: TrendsReportPage.pageWidth * 0.5, height: 380, alignment: .topLeading)
+                    .clipShape(RoundedRectangle(cornerRadius: GooseStyle.factRadius, style: .continuous))
+                    .frame(maxWidth: .infinity)
+                    .gooseBlock(padding: NoopMetrics.space3)
+                Button { export(rpt) } label: {
+                    Text(exporting ? "Preparing…" : "Export PDF").frame(maxWidth: .infinity, minHeight: 50)
+                }
+                .buttonStyle(GooseButtonStyle())
+                .disabled(exporting)
+                Text("Tip: the share sheet can save the PDF to Files, AirDrop it, or send it on.")
+                    .font(GooseStyle.caption)
+                    .foregroundStyle(StrandPalette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .screenPadding()
+            .padding(.vertical, NoopMetrics.space6)
+        }
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .background(StrandPalette.surfaceBase)
+        .noopSheetPresentation(largeFirst: true)
+        .task { await loadStress() }
+    }
+    #else
     var body: some View {
         let rpt = report
         ScrollView {
@@ -550,21 +593,17 @@ struct TrendsReportSheet: View {
             .screenPadding()
             .padding(.vertical, NoopMetrics.space6)
         }
-        #if os(iOS)
-        // #697/#horizontal-swipe parity, see ScreenScaffold.
-        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-        #endif
         .background(StrandPalette.surfaceBase)
         .frame(width: 460, height: 640)
-        #if os(iOS)
-        .noopSheetPresentation(largeFirst: true)
-        #endif
         // Load the stored daily stress series for the Stress row (#457). The same
         // "my-whoop" series the Stress screen prioritises; the report never re-derives it.
-        .task {
-            let pts = await repo.series(key: "stress", source: "my-whoop")
-            stressByDay = Dictionary(pts.map { ($0.day, $0.value) }, uniquingKeysWith: { _, b in b })
-        }
+        .task { await loadStress() }
+    }
+    #endif
+
+    private func loadStress() async {
+        let pts = await repo.series(key: "stress", source: "my-whoop")
+        stressByDay = Dictionary(pts.map { ($0.day, $0.value) }, uniquingKeysWith: { _, b in b })
     }
 
     @MainActor

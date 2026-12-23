@@ -99,6 +99,9 @@ struct RhythmConsentGate: View {
     @State private var checked = false
 
     var body: some View {
+        #if os(iOS)
+        RhythmConsentPage(checked: $checked, onAccept: onAccept, onCancel: onCancel)
+        #else
         ZStack {
             StrandPalette.surfaceBase.ignoresSafeArea()
 
@@ -176,6 +179,7 @@ struct RhythmConsentGate: View {
             }
             .frame(maxWidth: 560, maxHeight: 680)
         }
+        #endif
     }
 }
 
@@ -325,6 +329,9 @@ struct RhythmView: View {
     }
 
     private var visualization: some View {
+        #if os(iOS)
+        goose
+        #else
         ScreenScaffold(
             title: "Rhythm",
             subtitle: "An experimental picture of your beat-to-beat timing",
@@ -359,7 +366,98 @@ struct RhythmView: View {
             methodologyCard
             RhythmDisclaimerNote()
         }
+        #endif
     }
+
+    #if os(iOS)
+    private var goose: some View {
+        ScreenScaffold(title: "Rhythm", subtitle: "An experimental picture of your beat-to-beat timing", trailing: {
+            HStack(spacing: NoopMetrics.space2) {
+                // The data only, never a verdict (#1298).
+                if !allPoints.isEmpty, let rhythmExportURL { RhythmShare(url: rhythmExportURL) }
+                if let onClose { GooseIconButton(symbol: "xmark", label: "Close Rhythm", action: onClose) }
+            }
+        }) {
+            VStack(alignment: .leading, spacing: NoopMetrics.space3) {
+                HStack(spacing: NoopMetrics.space2) {
+                    HealthTag(String(localized: "Experimental"), fill: GooseHue.warm.pale)
+                    if !allPoints.isEmpty { HealthTag(confidenceName) }
+                }
+                if allPoints.isEmpty {
+                    gooseEmpty
+                } else {
+                    gooseSummary
+                    RhythmCloud(points: allPoints, spoken: headlineDetail)
+                    gooseNumbers
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("How this is measured").font(GooseStyle.cardTitle).foregroundStyle(StrandPalette.textPrimary)
+                        .accessibilityAddTraits(.isHeader)
+                    HealthWords(settingsText("During quiet, still, resting windows, NOOP looks at the timing between your heartbeats (R-R intervals) and draws their Poincaré scatter. From the cloud it computes its short and long axes (SD1, SD2) and a few plain regularity numbers. Movement and noisy windows are skipped, not shown. These are transparent, published descriptive statistics: a picture of your timing, never a clinical measurement."))
+                }
+                .gooseBlock()
+                HealthWords(String(localized: "Experimental wellness visualization: not a diagnosis, not an ECG, and not a medical device. It cannot detect any heart condition. Beat-to-beat variation has many ordinary, benign causes. If you feel unwell or are worried, contact a qualified professional; in an emergency, your local emergency service. Everything is computed on your device."))
+                    .gooseBlock(.warm)
+            }
+            .task(id: windows.count) { rhythmExportURL = buildRhythmExportURL() }
+        }
+    }
+
+    private var gooseSummary: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Last night").font(GooseStyle.name).foregroundStyle(StrandPalette.textSecondary)
+            Text(chipLabel(night?.overall ?? headlineWindow?.label ?? .unreadable))
+                .font(.system(size: 64, weight: .heavy))
+                .lineLimit(2).minimumScaleFactor(0.5)
+                .foregroundStyle(StrandPalette.textPrimary)
+            HealthWords(headlineDetail, font: GooseStyle.body)
+        }
+        .padding(.horizontal, NoopMetrics.space1)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var confidenceName: String {
+        let readable = night?.readableWindows ?? windows.filter { $0.label != .unreadable }.count
+        switch headlineWindow?.confidence ?? .calibrating {
+        case .solid:       return String(localized: "Solid")
+        case .building:    return readable <= 1 ? String(localized: "Building (1 window)") : String(localized: "Building")
+        case .calibrating: return String(localized: "Calibrating")
+        }
+    }
+
+    @ViewBuilder private var gooseNumbers: some View {
+        let w = headlineWindow, longest = max(w?.sd1 ?? 0, w?.sd2 ?? 0)
+        GooseSectionTitle("The numbers")
+        VStack(alignment: .leading, spacing: NoopMetrics.space4) {
+            RhythmAxis(name: "Short axis", code: "SD1", value: w?.sd1, longest: longest, color: GooseHue.rest.mid)
+            RhythmAxis(name: "Long axis", code: "SD2", value: w?.sd2, longest: longest, color: GooseHue.rest.strong)
+        }
+        .gooseBlock()
+        HealthPair {
+            GooseFact("Cloud shape, SD1:SD2", value: w?.sd1sd2.map { String(format: "%.2f", $0) })
+            GooseFact("Beats read, clean", value: w.map { "\($0.nBeats)" })
+        }
+        HealthPair {
+            GooseFact("Beat-to-beat variation", value: w?.normRmssd.map { String(format: "%.0f", $0 * 100) }, unit: "%")
+            GooseFact("Extra or skipped beats", value: w?.ectopicFraction.map { String(format: "%.0f", $0 * 100) }, unit: "%")
+        }
+    }
+
+    private var gooseEmpty: some View {
+        let text = emptyWords
+        return HStack(alignment: .top, spacing: NoopMetrics.space3) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(text.title).font(GooseStyle.cardTitle).foregroundStyle(StrandPalette.textPrimary)
+                Text(text.message).font(GooseStyle.body).foregroundStyle(StrandPalette.textSecondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            GooseEmptyMark()
+        }
+        .gooseBlock(.rest)
+        .accessibilityElement(children: .combine)
+    }
+    #endif
 
     @ViewBuilder private var closeButton: some View {
         if let onClose {
@@ -418,7 +516,7 @@ struct RhythmView: View {
         StrandCard(padding: 18, tint: StrandPalette.restColor) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text("LAST NIGHT").strandOverline()
+                    Text(String(localized: "LAST NIGHT").labelCased).strandOverline()
                     Spacer()
                     ScoreStatePill(confidenceState, text: confidenceText)
                 }
@@ -455,7 +553,7 @@ struct RhythmView: View {
                 Text(label)
                     .font(StrandFont.overline)
                     .tracking(StrandFont.overlineTracking)
-                    .textCase(.uppercase)
+                    .labelCase()
                     .foregroundStyle(StrandPalette.textTertiary)
                 Spacer()
                 Text(percent(frac))
@@ -533,7 +631,7 @@ struct RhythmView: View {
     /// never satisfy — its beats arrive banked, or it records no stillness signal at all — say so, instead
     /// of the "try again after a settled night" copy that is a lie when tomorrow is structurally identical.
     /// `.gatheringData`/`.none` keep the original "no clear reading yet" wording (a genuine try-again).
-    private var emptyState: some View {
+    private var emptyWords: (title: LocalizedStringKey, message: LocalizedStringKey) {
         let title: LocalizedStringKey
         let message: LocalizedStringKey
         switch emptyReason {
@@ -547,7 +645,11 @@ struct RhythmView: View {
             title = "No clear reading yet"
             message = "Rhythm only looks during quiet, still, resting windows, so it needs a calm night's worth of steady beats. Once there's a clean window, the scatter and its description show here."
         }
-        return DataPendingNote(title: title, message: message, symbol: "waveform.path")
+        return (title, message)
+    }
+
+    private var emptyState: some View {
+        DataPendingNote(title: emptyWords.title, message: emptyWords.message, symbol: "waveform.path")
     }
 
     // MARK: Methodology

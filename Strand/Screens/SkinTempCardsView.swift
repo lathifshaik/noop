@@ -53,6 +53,18 @@ private struct PrivacyNote: View {
     }
 }
 
+#if os(iOS)
+/// The awareness-only line and the privacy promise, together wherever a cycle estimate is shown.
+private struct CycleSmallPrint: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: NoopMetrics.space1) {
+            HealthWords(String(localized: "For awareness only. Not a medical device, not contraception, not a substitute for professional care."))
+            HealthWords(skinTempPrivacyLine)
+        }
+    }
+}
+#endif
+
 // MARK: - 1. Cycle awareness card (OPT-IN)
 
 /// Cycle phase awareness from the nightly skin-temperature shift, corroborated by the luteal
@@ -78,6 +90,9 @@ struct CycleAwarenessCard: View {
     private var hue: Color { StrandPalette.restColor }
 
     var body: some View {
+        #if os(iOS)
+        goose
+        #else
         NoopCard(tint: hue) {
             VStack(alignment: .leading, spacing: NoopMetrics.gap) {
                 header
@@ -125,7 +140,69 @@ struct CycleAwarenessCard: View {
             }
         }
         .accessibilityElement(children: .contain)
+        #endif
     }
+
+    #if os(iOS)
+    private var goose: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HealthEnds {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Cycle awareness").font(GooseStyle.name)
+                        .accessibilityAddTraits(.isHeader)
+                    Text("From your nightly temperature").font(GooseStyle.caption)
+                        .foregroundStyle(StrandPalette.textSecondary)
+                }
+            } trailing: {
+                HealthTag(confidenceName)
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                Text(phaseTitle).font(GooseStyle.tileNumber).fixedSize(horizontal: false, vertical: true)
+                if let lo = result.cycleDayLow, let hi = result.cycleDayHigh {
+                    Text(lo == hi ? "About day \(lo)" : "About day \(lo) to \(hi)").font(GooseStyle.name)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(accessibilityHeadline)
+            if curve.count > 1 { GooseMiniBars(curve.map { Optional($0) }, hue: .heart) }
+            HealthWords(healthText(statusLine), font: GooseStyle.body)
+            if let window = result.nextPeriodWindow {
+                HealthWords(String(localized: "A period is likely between \(prettyDay(window.earliestDay)) and \(prettyDay(window.latestDay)) (a window, not a fixed date)."),
+                            font: GooseStyle.body)
+            }
+            SettingsButtons {
+                if let onLogPeriod {
+                    Button("Log period start", action: onLogPeriod).buttonStyle(SettingsButtonStyle())
+                        .accessibilityHint("Optional. Stored only on this device.")
+                }
+                if let onOpenDetail {
+                    Button("View detail", action: onOpenDetail).buttonStyle(SettingsButtonStyle(tone: .white))
+                }
+            }
+            if let onTurnOff {
+                Button(action: onTurnOff) {
+                    Text("Turn off cycle awareness").font(GooseStyle.name)
+                        .frame(maxWidth: .infinity, minHeight: GooseStyle.minHitTarget, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(SettingsPressStyle())
+                .accessibilityHint("Stops reading a cycle phase from your nightly temperature. You can turn it back on here any time.")
+            }
+            CycleSmallPrint()
+        }
+        .foregroundStyle(StrandPalette.textPrimary)
+        .gooseBlock(.heart)
+        .accessibilityElement(children: .contain)
+    }
+
+    private var confidenceName: String {
+        switch result.confidence {
+        case .learning: return String(localized: "Learning")
+        case .building: return String(localized: "Building")
+        case .solid:    return String(localized: "Solid")
+        }
+    }
+    #endif
 
     // MARK: pieces
 
@@ -245,6 +322,9 @@ struct CycleAwarenessOptInCard: View {
     var onEnable: () -> Void
 
     var body: some View {
+        #if os(iOS)
+        goose
+        #else
         NoopCard(tint: StrandPalette.restColor) {
             VStack(alignment: .leading, spacing: NoopMetrics.gap) {
                 HStack(spacing: 8) {
@@ -268,7 +348,26 @@ struct CycleAwarenessOptInCard: View {
             }
         }
         .accessibilityElement(children: .contain)
+        #endif
     }
+
+    #if os(iOS)
+    private var goose: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: NoopMetrics.space3) {
+                GooseSpot("drop.degreesign", hue: .heart, size: 44)
+                Text("Cycle awareness").font(GooseStyle.cardTitle).foregroundStyle(StrandPalette.textPrimary)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            HealthWords(settingsText("NOOP can read a coarse menstrual-cycle phase from your nightly skin temperature, entirely on your device. It is awareness only: not contraception, not a fertility predictor, not a medical service."),
+                        font: GooseStyle.body)
+            HealthWords(skinTempPrivacyLine)
+            Button("Turn on cycle awareness", action: onEnable).buttonStyle(SettingsButtonStyle())
+        }
+        .gooseBlock(.heart)
+        .accessibilityElement(children: .contain)
+    }
+    #endif
 }
 
 // MARK: - Menstrual cycle Home card
@@ -296,6 +395,9 @@ struct MenstrualCycleHomeCard: View {
     var body: some View {
         Group {
             if shouldShow {
+                #if os(iOS)
+                goose
+                #else
                 NoopCard(tint: StrandPalette.restColor) {
                     VStack(alignment: .leading, spacing: NoopMetrics.gap) {
                         HStack(spacing: NoopMetrics.space2) {
@@ -373,6 +475,7 @@ struct MenstrualCycleHomeCard: View {
                     }
                 }
                 .accessibilityElement(children: .contain)
+                #endif
             }
         }
         .task(id: repo.cycleTrackingSeq) {
@@ -391,6 +494,56 @@ struct MenstrualCycleHomeCard: View {
             }
         }
     }
+
+    #if os(iOS)
+    private var goose: some View {
+        let loggedToday = starts.contains(Repository.localDayKey(Date()))
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: NoopMetrics.space3) {
+                GooseSpot("drop.degreesign", hue: .heart, size: 44)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Menstrual Cycle").font(GooseStyle.name).accessibilityAddTraits(.isHeader)
+                    Text("Private, on-device tracking").font(GooseStyle.caption)
+                        .foregroundStyle(StrandPalette.textSecondary)
+                }
+            }
+            if cycleEnabled {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(model.cyclePhase.map { phaseTitle($0.phase) } ?? String(localized: "Learning your pattern"))
+                        .font(GooseStyle.tileNumber).fixedSize(horizontal: false, vertical: true)
+                    if let result = model.cyclePhase, let lo = result.cycleDayLow, let hi = result.cycleDayHigh {
+                        Text(lo == hi ? "About day \(lo)" : "About day \(lo) to \(hi)").font(GooseStyle.name)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+            } else {
+                HealthWords(String(localized: "Log period starts locally and use them to anchor optional cycle estimates."),
+                            font: GooseStyle.body)
+            }
+            HealthEnds(alignment: .firstTextBaseline) {
+                Text("Latest period start").font(GooseStyle.caption).foregroundStyle(StrandPalette.textSecondary)
+            } trailing: {
+                Text(starts.last.map(prettyDay) ?? String(localized: "No period starts logged yet.")).font(GooseStyle.name)
+            }
+            .accessibilityElement(children: .combine)
+            SettingsButtons {
+                Button(cycleEnabled ? String(localized: "Open tracker") : String(localized: "Set up cycle tracking")) {
+                    openTracker()
+                }
+                .buttonStyle(SettingsButtonStyle())
+                if cycleEnabled {
+                    Button(loggedToday ? String(localized: "Logged today") : String(localized: "Log today")) { logToday() }
+                        .buttonStyle(SettingsButtonStyle(tone: .white))
+                        .disabled(loggedToday)
+                }
+            }
+            HealthWords(skinTempPrivacyLine)
+        }
+        .foregroundStyle(StrandPalette.textPrimary)
+        .gooseBlock(.heart)
+        .accessibilityElement(children: .contain)
+    }
+    #endif
 
     private func openTracker() {
         cycleEnabled = true
@@ -452,6 +605,10 @@ struct CycleTrackerView: View {
 
     var body: some View {
         NavigationStack {
+            Group {
+            #if os(iOS)
+            goose
+            #else
             ScrollView {
                 VStack(alignment: .leading, spacing: NoopMetrics.sectionGap) {
                     SectionHeader("Cycle tracker", overline: "Period-start history")
@@ -467,16 +624,14 @@ struct CycleTrackerView: View {
                 }
                 .padding(NoopMetrics.screenPadding)
             }
-            #if os(iOS)
-            // #697/#horizontal-swipe parity, see ScreenScaffold.
-            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-            #endif
             .background(StrandPalette.surfaceBase)
             .navigationTitle("Cycle tracker")
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
+            }
+            #endif
             }
             .task(id: repo.cycleTrackingSeq) { starts = await repo.periodStarts() }
             .confirmationDialog("Delete all logged period starts?",
@@ -498,6 +653,92 @@ struct CycleTrackerView: View {
                minHeight: NoopMetrics.detailSheetMinHeight)
         #endif
     }
+
+    #if os(iOS)
+    private var goose: some View {
+        ScreenScaffold(title: "Cycle tracker", trailing: {
+            GooseIconButton(symbol: "xmark", label: "Done") { dismiss() }
+        }) {
+            VStack(alignment: .leading, spacing: NoopMetrics.space3) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Current estimate").font(GooseStyle.name)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(phaseTitle).font(GooseStyle.blockNumber).fixedSize(horizontal: false, vertical: true)
+                        if let lo = result.cycleDayLow, let hi = result.cycleDayHigh {
+                            Text(lo == hi ? "About day \(lo)" : "About day \(lo) to \(hi)").font(GooseStyle.name)
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                    if curve.count > 1 {
+                        GoosePillars(GooseGraph.thin(curve.map { Optional($0) }, to: 28).map { GooseBar("", $0) },
+                                     hue: .heart, height: 120, format: { String(format: "%+.1f", $0) })
+                            .accessibilityHidden(true)
+                        HealthWords(String(localized: "Your nightly pattern, oldest to newest."))
+                    }
+                    HealthWords(healthText(localizedCycleStatus(result)), font: GooseStyle.body)
+                    if let window = result.nextPeriodWindow {
+                        HealthWords(String(localized: "Likely period window: \(prettyDay(window.earliestDay))-\(prettyDay(window.latestDay)). This is a range, not a fixed date."),
+                                    font: GooseStyle.body)
+                    }
+                }
+                .gooseBlock(.heart)
+                VStack(alignment: .leading, spacing: NoopMetrics.space3) {
+                    Text("Log a period start").font(GooseStyle.cardTitle).accessibilityAddTraits(.isHeader)
+                    DatePicker("Period started on", selection: $selectedDate, in: ...Date(), displayedComponents: .date)
+                        .font(GooseStyle.body)
+                        .tint(GooseHue.heart.strong)
+                    Button(alreadyLogged ? String(localized: "Already logged") : String(localized: "Log period start")) {
+                        Task {
+                            await repo.logPeriodStart(day: selectedDay)
+                            await model.refreshV5Signals()
+                        }
+                    }
+                    .buttonStyle(SettingsButtonStyle())
+                    .disabled(alreadyLogged)
+                    HealthWords(String(localized: "This optional date anchors cycle day 1 and is checked against your nightly temperature pattern."))
+                }
+                .gooseBlock()
+                gooseHistory
+                CycleSmallPrint().padding(.horizontal, 6)
+            }
+            .foregroundStyle(StrandPalette.textPrimary)
+        }
+    }
+
+    private var gooseHistory: some View {
+        VStack(alignment: .leading, spacing: NoopMetrics.space1) {
+            HStack {
+                Text("Logged starts").font(GooseStyle.cardTitle).accessibilityAddTraits(.isHeader)
+                Spacer()
+                if !starts.isEmpty {
+                    Button("Delete all") { confirmDeleteAll = true }
+                        .font(GooseStyle.name)
+                        .foregroundStyle(GooseHue.heart.strong)
+                        .frame(minHeight: GooseStyle.minHitTarget)
+                }
+            }
+            if starts.isEmpty { HealthWords(String(localized: "No period starts logged yet."), font: GooseStyle.body) }
+            ForEach(starts.reversed(), id: \.self) { day in
+                HStack(spacing: NoopMetrics.space3) {
+                    Circle().fill(GooseHue.heart.strong).frame(width: 11, height: 11).accessibilityHidden(true)
+                    Text(prettyDay(day)).font(GooseStyle.name)
+                    Spacer()
+                    Button {
+                        Task {
+                            await repo.deletePeriodStart(day: day)
+                            await model.refreshV5Signals()
+                        }
+                    } label: { HealthBin() }
+                        .buttonStyle(SettingsPressStyle())
+                        .accessibilityLabel("Delete \(prettyDay(day))")
+                }
+                .frame(minHeight: 52)
+                if day != starts.first { Rectangle().fill(GooseStyle.track).frame(height: 1) }
+            }
+        }
+        .gooseBlock()
+    }
+    #endif
 
     private var statusCard: some View {
         NoopCard(tint: StrandPalette.restColor) {
@@ -627,11 +868,16 @@ struct BodyClockCard: View {
     var plan: CircadianEngine.JetLagPlan? = nil
     /// Opens the body-clock detail / jet-lag planner. nil makes the card non-navigating.
     var onOpenPlanner: (() -> Void)? = nil
+    /// The last sleep as clock hours, drawn behind the low on iPhone. nil leaves the drawing out.
+    var sleepWindow: (bed: Double, wake: Double)? = nil
 
     // The body clock reads in the cool Rest world — calm, sleep-adjacent, non-valenced.
     private var hue: Color { StrandPalette.restColor }
 
     var body: some View {
+        #if os(iOS)
+        goose
+        #else
         NoopCard(tint: hue) {
             VStack(alignment: .leading, spacing: NoopMetrics.gap) {
                 header
@@ -670,7 +916,53 @@ struct BodyClockCard: View {
             }
         }
         .accessibilityElement(children: .contain)
+        #endif
     }
+
+    #if os(iOS)
+    private var goose: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HealthEnds {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Body clock").font(GooseStyle.name).accessibilityAddTraits(.isHeader)
+                    Text("Light + sleep timing only").font(GooseStyle.caption)
+                        .foregroundStyle(StrandPalette.textSecondary)
+                }
+            } trailing: {
+                HealthTag(confidenceName)
+            }
+            Text(offsetTitle).font(GooseStyle.tileNumber).fixedSize(horizontal: false, vertical: true)
+            HealthWords(localizedBodyClockNote(estimate), font: GooseStyle.body)
+            if let sleepWindow, estimate.confidence != .unreadable {
+                HealthClockBand(bed: sleepWindow.bed, wake: sleepWindow.wake, low: estimate.tempMinHour)
+            }
+            HealthWords(String(localized: "Estimated body-clock low around \(clockString(estimate.tempMinHour))"))
+            if let plan, plan.direction != .none, let firstDay = plan.days.first {
+                Rectangle().fill(GooseStyle.trackOnHue).frame(height: 2)
+                Text("\(plan.estimatedDays)-day plan").font(GooseStyle.name)
+                HealthWords(String(localized: "Day 1: bright light \(clockString(firstDay.brightLightStartHour))-\(clockString(firstDay.brightLightEndHour)), lights-out around \(clockString(firstDay.targetSleepHour))."),
+                            font: GooseStyle.body)
+                HealthWords(localizedPlanNote(plan))
+            }
+            if let onOpenPlanner {
+                Button(plan == nil ? String(localized: "Plan a trip or shift") : String(localized: "View the full plan"),
+                       action: onOpenPlanner)
+                    .buttonStyle(SettingsButtonStyle(tone: .white))
+            }
+        }
+        .foregroundStyle(StrandPalette.textPrimary)
+        .gooseBlock(.breath)
+        .accessibilityElement(children: .contain)
+    }
+
+    private var confidenceName: String {
+        switch estimate.confidence {
+        case .unreadable: return String(localized: "Calibrating")
+        case .wide:       return String(localized: "Building")
+        case .solid:      return String(localized: "Solid")
+        }
+    }
+    #endif
 
     // MARK: pieces
 
@@ -777,6 +1069,9 @@ struct HeadsUpCard: View {
     var distance: IllnessDistance.Result? = nil
 
     var body: some View {
+        #if os(iOS)
+        goose
+        #else
         NoopCard(padding: 14, tint: hue) {
             VStack(alignment: .leading, spacing: NoopMetrics.gap) {
                 HStack(alignment: .top, spacing: 12) {
@@ -822,7 +1117,49 @@ struct HeadsUpCard: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(title). \(localizedIllnessCopy(result))")
+        #endif
     }
+
+    #if os(iOS)
+    /// Only a raised signal gets the solid colour; the calmer levels stay pale so they never alarm.
+    private var goose: some View {
+        let raised = result.level == .raised
+        let ink = raised ? Color.white : StrandPalette.textPrimary
+        let hue: GooseHue = raised ? .effort : result.level == .alreadyUnwell ? .warm : .rest
+        let chip = raised ? Color.white : StrandPalette.surfaceRaised
+        let chipInk = raised ? GooseStyle.onScene : StrandPalette.textPrimary
+        let reasons = result.suppressedBy.isEmpty ? [] : result.suppressionReasons.isEmpty
+            ? result.suppressedBy.map(localizedConfounder) : result.suppressionReasons.map(localizedConfounder)
+        return VStack(alignment: .leading, spacing: NoopMetrics.space3) {
+            HStack(alignment: .top, spacing: NoopMetrics.space3) {
+                Text(title).font(GooseStyle.blockNumber).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Image(systemName: glyph).font(GooseStyle.factNumber).padding(.top, 6).accessibilityHidden(true)
+            }
+            if !result.firedSignals.isEmpty { chips("Signals up", result.firedSignals, chip, chipInk) }
+            if !reasons.isEmpty { chips("Explained by", reasons, chip, chipInk) }
+            HealthWords(healthText(localizedIllnessCopy(result)), font: GooseStyle.bodyStrong, color: ink)
+            if let confidence = confidenceLine { HealthWords(confidence, color: ink) }
+        }
+        .foregroundStyle(ink)
+        .padding(GooseStyle.blockPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(raised ? hue.solid : hue.pale,
+                    in: RoundedRectangle(cornerRadius: GooseStyle.heroRadius, style: .continuous))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel([title, healthText(localizedIllnessCopy(result)), confidenceLine ?? ""].joined(separator: ". "))
+    }
+
+    private func chips(_ label: LocalizedStringKey, _ values: [String], _ fill: Color, _ ink: Color) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label).font(GooseStyle.label)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) { ForEach(values, id: \.self) { HealthTag($0, fill: fill, ink: ink) } }
+                VStack(alignment: .leading, spacing: 6) { ForEach(values, id: \.self) { HealthTag($0, fill: fill, ink: ink) } }
+            }
+        }
+    }
+    #endif
 
     private func whyRow(label: LocalizedStringKey, values: [String], tint: Color) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -967,7 +1304,7 @@ private func localizedBodyClockNote(_ estimate: CircadianEngine.PhaseEstimate) -
     return String(localized: "Your body clock looks aligned with your schedule.")
 }
 
-private func localizedPlanNote(_ plan: CircadianEngine.JetLagPlan) -> String {
+func localizedPlanNote(_ plan: CircadianEngine.JetLagPlan) -> String {
     let hours = String(format: "%.1f", locale: AppLanguage.activeLocale, plan.totalShiftHours)
     switch plan.direction {
     case .advance:

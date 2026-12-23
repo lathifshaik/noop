@@ -33,6 +33,21 @@ public struct ChartTooltip: View {
         self.accent = accent
     }
 
+    #if os(iOS)
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(value).font(GooseStyle.label).monospacedDigit()
+            if let label { Text(label).font(GooseStyle.note).opacity(0.8) }
+        }
+        .foregroundStyle(StrandPalette.surfaceRaised)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(StrandPalette.textPrimary, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label.map { "\(value), \($0)" } ?? value)
+    }
+    #else
     public var body: some View {
         HStack(alignment: .center, spacing: 8) {
             if let accent {
@@ -60,6 +75,7 @@ public struct ChartTooltip: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label != nil ? "\(value), \(label!)" : value)
     }
+    #endif
 }
 
 // MARK: - Tooltip positioning

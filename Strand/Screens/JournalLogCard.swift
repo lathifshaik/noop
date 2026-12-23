@@ -78,6 +78,24 @@ struct JournalLogCard: View {
     }
 
     var body: some View {
+        #if os(iOS)
+        VStack(alignment: .leading, spacing: NoopMetrics.space3) {
+            HStack {
+                Text("Journal").font(GooseStyle.sectionTitle).foregroundStyle(StrandPalette.textPrimary)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                JournalEditButton(editing: $editing)
+            }
+            JournalBlocks(importedQuestions: importedQuestions, answers: answers, numericAnswers: numericAnswers,
+                          dayOffset: $dayOffset, editing: $editing, onChanged: onChanged)
+        }
+        #else
+        card
+        #endif
+    }
+
+    #if os(macOS)
+    private var card: some View {
         VStack(alignment: .leading, spacing: NoopMetrics.gap) {
             HStack(alignment: .center) {
                 SectionHeader("Journal", overline: "Log")
@@ -143,7 +161,7 @@ struct JournalLogCard: View {
             VStack(alignment: .leading, spacing: 8) {
                 Button { toggleCollapsed(group) } label: {
                     HStack(spacing: 6) {
-                        Text(group.title.uppercased())
+                        Text(group.title.labelCased)
                             .font(StrandFont.overline)
                             .tracking(StrandFont.overlineTracking)
                             .foregroundStyle(StrandPalette.textTertiary)
@@ -401,8 +419,10 @@ struct JournalLogCard: View {
         }
         .buttonStyle(.plain)
     }
+    #endif
 }
 
+#if os(macOS)
 /// A compact numeric log field: shows the current value or a ghost placeholder, commits a Double on
 /// return / focus-out. Kept small so the numeric row reads like the yes/no pills.
 private struct NumericLogField: View {
@@ -420,9 +440,6 @@ private struct NumericLogField: View {
             .onAppear { text = value.map(Self.format) ?? "" }
             .onChangeCompat(of: value) { v in text = v.map(Self.format) ?? "" }
             .onSubmit { commit() }
-        #if os(iOS)
-            .keyboardType(.decimalPad)
-        #endif
     }
 
     private func commit() {
@@ -434,3 +451,4 @@ private struct NumericLogField: View {
         v == v.rounded() ? String(Int(v)) : String(format: "%.1f", v)
     }
 }
+#endif

@@ -79,32 +79,7 @@ struct DataSourcesView: View {
     }
 
     var body: some View {
-        ScreenScaffold(title: "Data Sources",
-                       subtitle: "Everything stays on \(Platform.deviceNounPhrase). Bring your history in once, then it's yours.",
-                       onRefresh: { await repo.refresh() },
-                       // PERF: a ten-card import/source column (WHOOP, Apple Health, Xiaomi, nutrition,
-                       // lifting, activity files, wearables, Oura cloud, broadcast-out, live strap). The LazyVStack
-                       // path is byte-identical layout. The cards stay in their inner VStack(sectionSpacing)
-                       // for pixel-identical spacing, so the lazy win is partial until they're promoted to
-                       // direct children. NOTE: this screen still observes `LiveState` for the broadcaster
-                       // lifecycle binding in onAppear/onDisappear, so a ~1 Hz tick still re-evaluates the
-                       // built cards — that observation can't be removed here (see the lane-B2 note).
-                       lazy: true) {
-            VStack(alignment: .leading, spacing: NoopMetrics.sectionSpacing) {
-                whoopCard.staggeredAppear(index: 0)
-                appleHealthCard.staggeredAppear(index: 1)
-                xiaomiCard.staggeredAppear(index: 2)
-                nutritionCard.staggeredAppear(index: 3)
-                liftingCard.staggeredAppear(index: 4)
-                activityFileCard.staggeredAppear(index: 5)
-                wearableCard.staggeredAppear(index: 6)
-                #if OURA_CLOUD_IMPORT
-                ouraCloudCard.staggeredAppear(index: 7)
-                #endif
-                broadcastHrCard.staggeredAppear(index: 8)
-                liveCard.staggeredAppear(index: 9)
-            }
-        }
+        layout
         .onAppear {
             // Point the broadcaster's diagnostic sink at this screen's `live` so its broadcast-out
             // lifecycle lines land in the same exported strap log the WHOOP path uses (issue #421 parity).
@@ -130,6 +105,140 @@ struct DataSourcesView: View {
             Button("Remove", role: .destructive) { deleteAppleHealthData() }
         } message: {
             Text("This permanently deletes everything imported from Apple Health: heart rate, HRV, sleep, steps, workouts and more. Your live strap data is untouched. This can't be undone.")
+        }
+    }
+
+    @ViewBuilder private var layout: some View {
+        #if os(iOS)
+        page
+        #else
+        cardLayout
+        #endif
+    }
+
+    #if os(iOS)
+    /// True while an import that blocks the others is running.
+    private var importing: Bool {
+        model.hasActiveImport || nutritionImporting || liftingImporting || activityFileImporting
+    }
+
+    private var page: some View {
+        DataPage(title: "Data sources", onRefresh: { await repo.refresh() }) {
+            DataSourcesIntro()
+            DataWhoopBlock(days: repo.days.count, sleeps: repo.sleeps.count, working: model.isImporting(.whoop),
+                           blocked: importing, summary: model.whoopImportSummary,
+                           failed: model.whoopImportFailed) { presentImporter(.whoop) }
+            DataHealthBlock(working: model.isImporting(.appleHealth), blocked: importing || appleHealthDeleting,
+                            removing: appleHealthDeleting, removeBlocked: model.hasActiveImport || appleHealthDeleting,
+                            summary: model.appleHealthImportSummary, failed: model.appleHealthImportFailed,
+                            removed: appleHealthDeletedSummary, onImport: { presentImporter(.appleHealth) },
+                            onRemove: { confirmDeleteAppleHealth = true })
+            if importing || wearableImporting { DataImportBusy(othersWait: importing) }
+            GooseSectionTitle("More to bring in")
+            VStack(spacing: 0) { moreRows }
+                .gooseBlock(padding: 0)
+            GooseSectionTitle("Live from your strap")
+            DataStrapBlock(broadcasts: $strapBroadcastHrEnabled)
+                .onChangeCompat(of: strapBroadcastHrEnabled) { model.ble.setBroadcastHr($0) }
+            DataShareBlock(broadcaster: hrBroadcaster, on: $broadcastHrEnabled)
+                .onChangeCompat(of: broadcastHrEnabled) { on in
+                    if on { hrBroadcaster.start() } else { hrBroadcaster.stop() }
+                }
+        }
+    }
+
+    @ViewBuilder private var moreRows: some View {
+        DataImportRow(symbol: "figure.walk.motion", hue: .effort,
+                      title: String(localized: "Xiaomi Smart Band (Mi Band)"),
+                      note: String(localized: "Steps, heart rate, resting HR, sleep stages, blood oxygen, stress and sleep score. In Files, open On My iPhone, long-press the Mi Fitness folder, tap Compress, then choose the .zip here. Smart Band 8, 9 and 10. Fully offline, with no Xiaomi account or Bluetooth."),
+                      button: String(localized: "Choose Mi Fitness export"), working: model.isImporting(.xiaomi),
+                      blocked: importing, summary: model.xiaomiImportSummary,
+                      failed: model.xiaomiImportFailed) { presentImporter(.xiaomi) }
+        DataImportRow(symbol: "fork.knife", hue: .warm, title: String(localized: "Nutrition"),
+                      note: String(localized: "Daily calories, protein, carbs, fat and weight from a Cronometer or MacroFactor CSV. Others work if the file has a date column and daily totals."),
+                      button: String(localized: "Choose .csv"), working: nutritionImporting, blocked: importing,
+                      summary: nutritionSummary, failed: nutritionFailed) { presentImporter(.nutrition) }
+        DataImportRow(symbol: "dumbbell.fill", hue: .rest, title: String(localized: "Lifting log"),
+                      note: String(localized: "From a Hevy CSV or Liftosaur JSON export. Each workout becomes a Strength session with a training volume estimate (weight × reps), not a measured strain. It never changes your Effort."),
+                      button: String(localized: "Choose export"), working: liftingImporting, blocked: importing,
+                      summary: liftingSummary, failed: liftingFailed) { presentImporter(.lifting) }
+        DataImportRow(symbol: "figure.run", hue: .oxygen, title: String(localized: "Workout file"),
+                      note: String(localized: "One GPX, TCX or FIT file from Garmin, Coros, Suunto, Wahoo, Polar, Strava or Apple. Brings route, distance, heart rate and calories where the file has them. Nothing leaves this phone."),
+                      button: String(localized: "Choose workout file"), working: activityFileImporting,
+                      blocked: importing, summary: activityFileSummary,
+                      failed: activityFileFailed) { presentImporter(.activityFile) }
+        DataImportRow(symbol: "circle.circle", hue: .breath,
+                      title: String(localized: "Oura, Fitbit or Garmin export"),
+                      note: String(localized: "Sleep, resting heart rate, HRV, steps and more, where the export has them. Oura: Account, Export Data. Fitbit: Google Takeout. Garmin: Export Your Data. Nothing leaves this phone. Each brand's own readiness or sleep score is kept for reference only."),
+                      button: String(localized: "Choose export"), working: wearableImporting,
+                      blocked: importing || wearableImporting, summary: wearableSummary, failed: wearableFailed,
+                      last: lastIsWearable) { presentImporter(.wearable) }
+        #if OURA_CLOUD_IMPORT
+        ouraCloudRow
+        #endif
+    }
+
+    private var lastIsWearable: Bool {
+        #if OURA_CLOUD_IMPORT
+        return false
+        #else
+        return true
+        #endif
+    }
+
+    #if OURA_CLOUD_IMPORT
+    private var ouraCloudRow: some View {
+        DataRowFrame(symbol: "icloud.and.arrow.down", hue: .plain, title: String(localized: "Oura history import"),
+                     note: String(localized: "A one-time import of your own Oura history over the Oura API. Runs only when you tap it."),
+                     last: true) {
+            if oura.isConnected {
+                CustomiseFlow {
+                    Button("Import again") { oura.connectAndImport(repo: repo) }
+                        .buttonStyle(DataShortButton(fill: GooseStyle.track))
+                    Button("Forget Oura access", role: .destructive) { oura.disconnect(repo: repo) }
+                        .buttonStyle(DataShortButton(fill: GooseHue.heart.pale, ink: GooseHue.heart.strong))
+                }
+                .disabled(oura.busy)
+            } else {
+                Button(oura.busy ? "Working…" : "Import your Oura history") { oura.connectAndImport(repo: repo) }
+                    .buttonStyle(DataShortButton(fill: GooseStyle.track))
+                    .disabled(oura.busy || !oura.isConfigured)
+                if !oura.isConfigured {
+                    SettingsBody(String(localized: "Add your Oura app credentials to OuraSecrets.xcconfig to enable this."))
+                }
+            }
+            if let status = oura.statusText { SettingsBody(status) }
+        }
+    }
+    #endif
+    #endif
+
+    private var cardLayout: some View {
+        ScreenScaffold(title: "Data Sources",
+                       subtitle: "Everything stays on \(Platform.deviceNounPhrase). Bring your history in once, then it's yours.",
+                       onRefresh: { await repo.refresh() },
+                       // PERF: a ten-card import/source column (WHOOP, Apple Health, Xiaomi, nutrition,
+                       // lifting, activity files, wearables, Oura cloud, broadcast-out, live strap). The LazyVStack
+                       // path is byte-identical layout. The cards stay in their inner VStack(sectionSpacing)
+                       // for pixel-identical spacing, so the lazy win is partial until they're promoted to
+                       // direct children. NOTE: this screen still observes `LiveState` for the broadcaster
+                       // lifecycle binding in onAppear/onDisappear, so a ~1 Hz tick still re-evaluates the
+                       // built cards — that observation can't be removed here (see the lane-B2 note).
+                       lazy: true) {
+            VStack(alignment: .leading, spacing: NoopMetrics.sectionSpacing) {
+                whoopCard.staggeredAppear(index: 0)
+                appleHealthCard.staggeredAppear(index: 1)
+                xiaomiCard.staggeredAppear(index: 2)
+                nutritionCard.staggeredAppear(index: 3)
+                liftingCard.staggeredAppear(index: 4)
+                activityFileCard.staggeredAppear(index: 5)
+                wearableCard.staggeredAppear(index: 6)
+                #if OURA_CLOUD_IMPORT
+                ouraCloudCard.staggeredAppear(index: 7)
+                #endif
+                broadcastHrCard.staggeredAppear(index: 8)
+                liveCard.staggeredAppear(index: 9)
+            }
         }
     }
 

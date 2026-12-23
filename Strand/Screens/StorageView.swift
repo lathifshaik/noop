@@ -17,6 +17,13 @@ struct StorageView: View {
     @State private var cleaning = false
     @State private var lastCleanedSummary: String?
 
+    #if os(iOS)
+    var body: some View {
+        SettingsStoragePage(report: report, loading: loading, cleaning: cleaning, lastCleaned: lastCleanedSummary,
+                            cleanUp: { Task { await cleanUp() } })
+            .task { await load() }
+    }
+    #else
     var body: some View {
         ScreenScaffold(title: "Storage",
                        subtitle: "Where NOOP's on-device space is going, and a one-tap clean-up.") {
@@ -136,6 +143,8 @@ struct StorageView: View {
                 .foregroundStyle(StrandPalette.textSecondary)
         }
     }
+
+    #endif
 
     // MARK: - Data
 

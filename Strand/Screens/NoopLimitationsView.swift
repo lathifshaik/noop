@@ -14,7 +14,7 @@ import StrandDesign
 struct NoopLimitationsView: View {
 
     /// Tri-state support for a metric on a given strap — honest, never overstated.
-    private enum LimitState {
+    enum LimitState {
         case full, partial, none
 
         /// SF Symbol glyph shown in the strap column.
@@ -45,7 +45,7 @@ struct NoopLimitationsView: View {
     }
 
     /// One row: a metric, and how it reads on a 4.0 vs a 5.0/MG. No note — the legend carries the meaning.
-    private struct LimitRow: Identifiable {
+    struct LimitRow: Identifiable {
         let feature: LocalizedStringKey
         let spokenFeature: String
         let whoop4: LimitState
@@ -77,10 +77,14 @@ struct NoopLimitationsView: View {
     ]
 
     var body: some View {
+        #if os(iOS)
+        LimitationsPage(rows: rows)
+        #else
         ScreenScaffold(title: "NOOP Limitations", subtitle: "What each WHOOP can read") {
             tableCard
             legendCard
         }
+        #endif
     }
 
     // MARK: - Cards
@@ -88,7 +92,7 @@ struct NoopLimitationsView: View {
     private var tableCard: some View {
         NoopCard {
             VStack(alignment: .leading, spacing: 14) {
-                Text("WHAT NOOP READS").font(StrandFont.overline)
+                Text(String(localized: "WHAT NOOP READS").labelCased).font(StrandFont.overline)
                     .tracking(StrandFont.overlineTracking)
                     .foregroundStyle(StrandPalette.textTertiary)
                 // Column header.
@@ -123,7 +127,7 @@ struct NoopLimitationsView: View {
     private var legendCard: some View {
         NoopCard {
             VStack(alignment: .leading, spacing: 10) {
-                Text("LEGEND").font(StrandFont.overline)
+                Text(String(localized: "LEGEND").labelCased).font(StrandFont.overline)
                     .tracking(StrandFont.overlineTracking)
                     .foregroundStyle(StrandPalette.textTertiary)
                 legendRow(.full, "Read live off the strap")

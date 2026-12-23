@@ -53,6 +53,16 @@ struct LiftExerciseSuggestionLabel: View {
     let row: LiftExerciseRow
 
     var body: some View {
+        #if os(iOS)
+        VStack(alignment: .leading, spacing: 1) {
+            Text(row.name).font(GooseStyle.name).foregroundStyle(StrandPalette.textPrimary)
+            Text(LiftMuscleSummary.line(primary: row.primaryMuscle, secondaries: row.secondaryMuscles))
+                .font(GooseStyle.caption).foregroundStyle(StrandPalette.textSecondary)
+        }
+        .multilineTextAlignment(.leading)
+        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+        .contentShape(Rectangle())
+        #else
         HStack(spacing: 8) {
             Image(systemName: "arrow.up.left")
                 .font(.system(size: 10, weight: .semibold))
@@ -68,6 +78,7 @@ struct LiftExerciseSuggestionLabel: View {
             Spacer(minLength: 0)
         }
         .contentShape(Rectangle())
+        #endif
     }
 }
 
@@ -80,6 +91,49 @@ struct LiftMusclePicker: View {
     @Binding var secondaries: Set<LiftMuscle>
 
     var body: some View {
+        #if os(iOS)
+        VStack(alignment: .leading, spacing: NoopMetrics.space3) {
+            GooseSectionTitle("Muscles", note: String(localized: "Counted once per exercise"))
+            VStack(alignment: .leading, spacing: NoopMetrics.space2) {
+                Text("Primary").font(GooseStyle.label).foregroundStyle(StrandPalette.textSecondary)
+                Menu {
+                    Button("Not classified") { primary = nil }
+                    ForEach(LiftMuscle.Region.allCases, id: \.self) { region in
+                        Section(region.displayName) {
+                            ForEach(LiftMuscle.inRegion(region), id: \.self) { muscle in
+                                Button(muscle.displayName) { select(primary: muscle) }
+                            }
+                        }
+                    }
+                } label: {
+                    HStack {
+                        Text(primary?.displayName ?? String(localized: "Not classified")).font(GooseStyle.cardTitle)
+                            .foregroundStyle(primary == nil ? StrandPalette.textSecondary : StrandPalette.textPrimary)
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(StrandPalette.textSecondary)
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .background(StrandPalette.surfaceBase, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Primary muscle")
+                .accessibilityValue(primary?.displayName ?? String(localized: "Not classified"))
+                Text("Also works (counted as half a set)").font(GooseStyle.label)
+                    .foregroundStyle(StrandPalette.textSecondary)
+                    .padding(.top, NoopMetrics.space2)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 6)], alignment: .leading, spacing: 6) {
+                    ForEach(LiftMuscle.allCases, id: \.self) { muscle in
+                        if muscle != primary { secondaryChip(muscle) }
+                    }
+                }
+                LiftCaption("Direct sets count once, indirect sets count as a half. That split is what makes the weekly per-muscle figures mean anything.")
+                    .padding(.top, NoopMetrics.space2)
+            }
+            .gooseBlock()
+        }
+        #else
         VStack(alignment: .leading, spacing: NoopMetrics.gap) {
             SectionHeader("Muscles", overline: "Counted once per exercise")
             NoopCard {
@@ -131,6 +185,7 @@ struct LiftMusclePicker: View {
                 }
             }
         }
+        #endif
     }
 
     private func secondaryChip(_ muscle: LiftMuscle) -> some View {
@@ -138,6 +193,15 @@ struct LiftMusclePicker: View {
         return Button {
             if on { secondaries.remove(muscle) } else { secondaries.insert(muscle) }
         } label: {
+            #if os(iOS)
+            Text(muscle.displayName).font(GooseStyle.label).lineLimit(2).minimumScaleFactor(0.7)
+                .foregroundStyle(on ? Color.white : StrandPalette.textPrimary)
+                .padding(.horizontal, NoopMetrics.space2)
+                .frame(maxWidth: .infinity, minHeight: GooseStyle.minHitTarget)
+                .background(on ? GooseHue.effort.solid : StrandPalette.surfaceBase,
+                            in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .contentShape(Rectangle())
+            #else
             Text(muscle.displayName)
                 .font(StrandFont.caption)
                 .foregroundStyle(on ? StrandPalette.effortColor : StrandPalette.textSecondary)
@@ -149,6 +213,7 @@ struct LiftMusclePicker: View {
                         .fill(on ? StrandPalette.effortColor.opacity(0.14) : StrandPalette.surfaceRaised)
                 )
                 .contentShape(Rectangle())
+            #endif
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(on ? [.isSelected] : [])

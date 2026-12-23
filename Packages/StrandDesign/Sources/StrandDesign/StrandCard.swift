@@ -82,6 +82,9 @@ public struct StrandCard<Content: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .frostedCardSurface(tint: tint, cornerRadius: cornerRadius)
             .strandCardHover(cornerRadius: cornerRadius)
+            #if os(iOS)
+            .environment(\.gooseSurfaceHue, GooseHue.closest(to: tint))
+            #endif
     }
 }
 
@@ -99,6 +102,9 @@ public struct StrandCardHover: ViewModifier {
     }
 
     public func body(content: Content) -> some View {
+        #if os(iOS)
+        content
+        #else
         content
             // Hover emphasis: brighten the hairline edge (the frosted surface owns the
             // resting border) and add the mandated lift (shadow + translateY(-1px)).
@@ -122,6 +128,7 @@ public struct StrandCardHover: ViewModifier {
             #if !os(watchOS)
             .onHover { hovering = $0 }
             #endif
+        #endif
     }
 }
 

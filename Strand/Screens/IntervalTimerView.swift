@@ -88,23 +88,15 @@ struct IntervalTimerView: View {
 
     private var isFinished: Bool { phase == .done }
 
+    /// Nothing has happened yet, so there is nothing to reset.
+    private var atStart: Bool {
+        !running && remaining == phaseDuration && currentRound == 1 && phase == .work && elapsed == 0
+    }
+
     // MARK: Body
 
     var body: some View {
-        ScreenScaffold(title: "Interval Timer",
-                       subtitle: "Silent haptic HIIT: the strap buzzes the transitions") {
-            VStack(alignment: .leading, spacing: NoopMetrics.sectionSpacing) {
-                let cards: [AnyView] = [
-                    AnyView(statusRow),
-                    AnyView(stageCard),
-                    AnyView(overviewCard),
-                    AnyView(configCard),
-                ]
-                ForEach(Array(cards.enumerated()), id: \.offset) { index, card in
-                    card.staggeredAppear(index: index)
-                }
-            }
-        }
+        page
         .onReceive(ticker) { _ in tick() }
         .onChangeCompat(of: workSeconds) { _ in if !running { resetToStart() } }
         .onChangeCompat(of: restSeconds) { _ in if !running { resetToStart() } }
@@ -131,6 +123,97 @@ struct IntervalTimerView: View {
             }
         }
         #endif
+    }
+
+    #if os(iOS)
+    // MARK: iPhone page
+
+    private var step: IntervalStep {
+        switch phase {
+        case .work: return .work
+        case .rest: return .rest
+        case .done: return .done
+        }
+    }
+
+    private var page: some View {
+        BreathePage(color: step.color) {
+            Group {
+                BreatheHeader(title: "Intervals", ink: .white)
+                IntervalTop(step: step, round: min(currentRound, rounds), rounds: rounds, remaining: remaining,
+                            progress: intervalProgress, running: running,
+                            paused: !running && !isFinished && elapsed > 0, canReset: !atStart,
+                            toggle: {
+                                if isFinished { resetToStart() }
+                                toggleRunning()
+                            },
+                            reset: stopAndReset)
+            }
+            // White on solid colour reads the same in light and dark.
+            .environment(\.colorScheme, .light)
+        } rest: {
+            IntervalSession(work: workSeconds, rest: restSeconds, rounds: rounds, elapsed: elapsed, planned: totalPlanned)
+            if live.bonded {
+                HStack(spacing: NoopMetrics.space3) {
+                    GooseSpot("alarm", hue: .plain, size: 40)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Buzz cues on").font(GooseStyle.name).foregroundStyle(StrandPalette.textPrimary)
+                        Text("Silent haptic HIIT: the strap buzzes the transitions")
+                        Text("One buzz for each of the last 3 seconds.")
+                    }
+                    .font(GooseStyle.body).foregroundStyle(StrandPalette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .gooseBlock()
+                .accessibilityElement(children: .combine)
+            } else {
+                BreatheState(title: "Connect strap for buzz cues",
+                             message: "Bond your strap on the Live screen to feel the transitions hands-free.", hue: .plain)
+            }
+            if running {
+                GooseSectionTitle("Set it up", note: String(localized: "Pause to change"))
+            } else {
+                GooseSectionTitle("Set it up")
+            }
+            BreatheRow {
+                IntervalDial(name: "Work", unit: "seconds", hue: .effort, value: $workSeconds, range: 5...600, step: 5)
+                IntervalDial(name: "Rest", unit: "seconds", hue: .rest, value: $restSeconds, range: 5...600, step: 5)
+                IntervalDial(name: "Rounds", unit: "rounds", hue: .plain, value: $rounds, range: 1...30, step: 1)
+            }
+            .disabled(running)
+            .opacity(running ? StrandPalette.disabledOpacity : 1)
+            BreatheNote("Work and rest move in steps of 5.")
+            if !isFinished {
+                GooseSectionTitle("Next up")
+                BreatheRow {
+                    if phase == .rest {
+                        IntervalNext(step: .work, seconds: workSeconds)
+                    } else if currentRound < rounds {
+                        IntervalNext(step: .rest, seconds: restSeconds)
+                    }
+                    IntervalNext(step: .done, seconds: 0)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+    #else
+    private var page: some View {
+        ScreenScaffold(title: "Interval Timer",
+                       subtitle: "Silent haptic HIIT: the strap buzzes the transitions") {
+            VStack(alignment: .leading, spacing: NoopMetrics.sectionSpacing) {
+                let cards: [AnyView] = [
+                    AnyView(statusRow),
+                    AnyView(stageCard),
+                    AnyView(overviewCard),
+                    AnyView(configCard),
+                ]
+                ForEach(Array(cards.enumerated()), id: \.offset) { index, card in
+                    card.staggeredAppear(index: index)
+                }
+            }
+        }
     }
 
     // MARK: Status row
@@ -216,7 +299,7 @@ struct IntervalTimerView: View {
                     .contentTransition(.numericText())
                 Text(isFinished ? "SESSION DONE" : "SECONDS")
                     .font(StrandFont.footnote)
-                    .tracking(1.5)
+                    .tracking(StrandFont.labelTracking(1.5))
                     .foregroundStyle(StrandPalette.textTertiary)
             }
             .padding(.horizontal, lineWidth + 4)
@@ -230,7 +313,7 @@ struct IntervalTimerView: View {
     private var phaseChip: some View {
         Text(phase.label)
             .font(StrandFont.rounded(15, weight: .heavy))
-            .tracking(2)
+            .tracking(StrandFont.labelTracking(2))
             .foregroundStyle(phaseColor)
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
@@ -241,7 +324,7 @@ struct IntervalTimerView: View {
     /// Frosted round chip — "ROUND n / N".
     private var roundChip: some View {
         HStack(spacing: 6) {
-            Text("ROUND").strandOverline()
+            Text(String(localized: "ROUND").labelCased).strandOverline()
             Text("\(min(currentRound, rounds))")
                 .font(StrandFont.number(18))
                 .foregroundStyle(StrandPalette.textPrimary)
@@ -268,7 +351,7 @@ struct IntervalTimerView: View {
                        kind: .secondary, fullWidth: true) {
                 stopAndReset()
             }
-            .disabled(!running && remaining == phaseDuration && currentRound == 1 && phase == .work && elapsed == 0)
+            .disabled(atStart)
         }
     }
 
@@ -317,7 +400,7 @@ struct IntervalTimerView: View {
             //
             // Not yet reported here; found by sweeping for the shape after the Intelligence card was
             // seen rendering "CHARGEEFFORT" on a device. Larger Dynamic Type is where either bites.
-            Text(label.uppercased())
+            Text(label.labelCased)
                 .font(StrandFont.footnote)
                 .foregroundStyle(StrandPalette.textTertiary)
                 .lineLimit(1)
@@ -374,6 +457,8 @@ struct IntervalTimerView: View {
                 .accessibilityLabel("\(title) \(unit ?? "")")
         }
     }
+
+    #endif
 
     // MARK: Timer logic
 

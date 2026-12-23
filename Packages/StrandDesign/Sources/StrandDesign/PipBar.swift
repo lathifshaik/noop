@@ -50,6 +50,9 @@ public struct PipBar: View {
         self.height = height
     }
 
+    #if os(iOS)
+    @Environment(\.gooseSurfaceHue) private var surface
+    #else
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     // Keep the fill sweep on the same gate as count-up text: an in-app Reduce Motion choice
     // or Low Power Mode must suppress the decorative transition even when the OS flag is off.
@@ -66,6 +69,7 @@ public struct PipBar: View {
     private var countUp: Animation? {
         poseStill ? nil : .easeOut(duration: 0.6)
     }
+    #endif
 
     /// The target fill fraction (value mapped into 0…1, clamped).
     private var targetFraction: Double {
@@ -78,6 +82,14 @@ public struct PipBar: View {
     /// Effective segment count (always ≥ 1 so we never divide by zero or draw nothing).
     private var pipCount: Int { max(1, segments) }
 
+    #if os(iOS)
+    /// One fat rounded bar, drawn at its value with nothing left running.
+    public var body: some View {
+        GooseCompareBar(targetFraction, color: tint, track: GooseHue.controlFill(on: surface), height: max(height, 14))
+            .accessibilityElement(children: .ignore)
+            .accessibilityValue(Text(axValue))
+    }
+    #else
     public var body: some View {
         // Gap scales with height so the bar reads consistently at any size; pips stay rounded (rx ~2.5).
         let gap: CGFloat = max(2, height * 0.28)
@@ -153,6 +165,7 @@ public struct PipBar: View {
     private func brighten(_ color: Color) -> Color {
         StrandPalette.interpolate(color, Self.white, 0.22)
     }
+    #endif
 
     private var axValue: String {
         // Report the raw value in its range, rounded for speech.
@@ -208,7 +221,7 @@ public struct PipBarRow: View {
             Text(label)
                 .font(StrandFont.overline)
                 .tracking(StrandFont.overlineTracking)
-                .textCase(.uppercase)
+                .labelCase()
                 .foregroundStyle(StrandPalette.textSecondary)
 
             // Big white value + smaller-weight unit suffix.

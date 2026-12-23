@@ -130,7 +130,8 @@ struct ManualWorkoutSheet: View {
         // content, so nothing needs to leave its own bounds to stay clear of the keyboard.
         ScrollView {
             formContent
-                .padding(NoopMetrics.space6)
+                .padding(.horizontal, NoopMetrics.screenHPadding)
+                .padding(.vertical, NoopMetrics.space6)
         }
         // #697/#horizontal-swipe parity, see ScreenScaffold.
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
@@ -141,7 +142,7 @@ struct ManualWorkoutSheet: View {
         // sheet's width and sizes to content height instead.
         .frame(maxWidth: .infinity)
         .noopSheetPresentation(largeFirst: true)
-        .background(NoopChromeSurface())
+        .background(StrandPalette.surfaceBase.ignoresSafeArea())
         // Lets the user dismiss the decimal pad (which has no return key) and reach Cancel/Add.
         .keyboardDoneToolbar($focusedField)
         #endif
@@ -150,6 +151,14 @@ struct ManualWorkoutSheet: View {
     private var formContent: some View {
         VStack(alignment: .leading, spacing: NoopMetrics.space5) {
             header
+            fields
+            if let validationNote { noteRow(validationNote) }
+            if avgHrEditedNote { noteRow(String(localized: "Avg HR is shown as typed. The HR graph, zones and Effort stay from the recorded session.")) }
+            footer
+        }
+    }
+
+    private var fields: some View {
             VStack(alignment: .leading, spacing: NoopMetrics.space4) {
                 field(String(localized: "Sport")) {
                     sportPicker
@@ -194,10 +203,11 @@ struct ManualWorkoutSheet: View {
                     }
                 }
             }
-            if let validationNote { noteRow(validationNote) }
-            if avgHrEditedNote { noteRow(String(localized: "Avg HR is shown as typed. The HR graph, zones and Effort stay from the recorded session.")) }
-            footer
-        }
+            #if os(iOS)
+            .gooseBlock(.effort)
+            // The suggestions float below the Sport field, over the notes and buttons under this block.
+            .zIndex(1)
+            #endif
     }
 
     // MARK: - Sport picker
@@ -233,9 +243,14 @@ struct ManualWorkoutSheet: View {
             .font(StrandFont.body)
             .foregroundStyle(StrandPalette.textPrimary)
             .focused($sportFocused)
+            #if os(iOS)
+            .padding(.horizontal, NoopMetrics.space4).frame(minHeight: 50)
+            .background(GooseStyle.trackOnHue, in: inputShape)
+            #else
             .padding(.horizontal, 12).padding(.vertical, 9)
             .background(StrandPalette.surfaceInset, in: inputShape)
             .overlay(inputShape.strokeBorder(StrandPalette.hairline, lineWidth: 1))
+            #endif
             .accessibilityLabel("Sport")
             // The suggestion list FLOATS below the field as an overlay instead of sitting inline in the
             // form. Inline it was the only height-flexible element, so on iPhone with the keyboard up
@@ -309,8 +324,13 @@ struct ManualWorkoutSheet: View {
                 }
                 Spacer(minLength: 0)
             }
+            #if os(iOS)
+            .padding(.horizontal, NoopMetrics.space4).frame(minHeight: GooseStyle.minHitTarget)
+            .contentShape(Rectangle())
+            #else
             .contentShape(Rectangle())
             .padding(.horizontal, 12).padding(.vertical, 8)
+            #endif
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Pick \(name)")
@@ -318,6 +338,30 @@ struct ManualWorkoutSheet: View {
 
     // MARK: - Sections
 
+    #if os(iOS)
+    private var header: some View {
+        HStack(alignment: .top, spacing: NoopMetrics.space3) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(editing == nil ? "Add Workout" : "Edit Workout").font(GooseStyle.screenTitle)
+                    .foregroundStyle(StrandPalette.textPrimary).accessibilityAddTraits(.isHeader)
+                Text(editing == nil ? "Log a session you tracked elsewhere." : "Adjust this session's details.")
+                    .font(GooseStyle.body).foregroundStyle(StrandPalette.textSecondary)
+            }
+            Spacer(minLength: 0)
+            GooseTopper(mood: .train).frame(width: 84, height: GooseTopper.size(84).height)
+        }
+    }
+
+    private var footer: some View {
+        HStack(spacing: NoopMetrics.rowSpacing) {
+            Button("Cancel") { dismiss() }.buttonStyle(WorkoutButtonStyle(kind: .light))
+            Button(editing == nil ? "Add" : "Save") { save() }
+                .buttonStyle(WorkoutButtonStyle(kind: .dark))
+                .disabled(builtRow == nil)
+                .accessibilityLabel(editing == nil ? Text("Add workout") : Text("Save workout"))
+        }
+    }
+    #else
     private var header: some View {
         HStack(alignment: .top, spacing: 12) {
             // A small Effort-world glyph so the sheet reads as part of the workouts (amber) world.
@@ -352,10 +396,15 @@ struct ManualWorkoutSheet: View {
             .accessibilityLabel(editing == nil ? "Add workout" : "Save workout")
         }
     }
+    #endif
 
     private func field<Content: View>(_ label: String, @ViewBuilder _ content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 6) {
+            #if os(iOS)
+            Text(label).font(GooseStyle.label).foregroundStyle(StrandPalette.textSecondary)
+            #else
             Text(label).strandOverline()
+            #endif
             content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -372,26 +421,43 @@ struct ManualWorkoutSheet: View {
                 .focused($focusedField, equals: field)
             Text(unit).font(StrandFont.footnote).foregroundStyle(StrandPalette.textTertiary)
         }
+        #if os(iOS)
+        .padding(.horizontal, NoopMetrics.space4).frame(minHeight: 50)
+        #else
         .padding(.horizontal, 12).padding(.vertical, 9)
+        #endif
         // Fill the field column so the Avg HR / Calories boxes share an identical width — left to
         // their intrinsic size the two boxes rendered unequal (the "bpm"/"kcal" units differ in
         // length), so the side-by-side row read as lopsided (#234).
         .frame(maxWidth: .infinity)
+        #if os(iOS)
+        .background(GooseStyle.trackOnHue, in: inputShape)
+        #else
         .background(StrandPalette.surfaceInset, in: inputShape)
         .overlay(inputShape.strokeBorder(StrandPalette.hairline, lineWidth: 1))
+        #endif
     }
 
     private func noteRow(_ text: String) -> some View {
         Text(text)
+            #if os(iOS)
+            .font(GooseStyle.label)
+            .foregroundStyle(GooseHue.warm.strong)
+            #else
             .font(StrandFont.footnote)
             .foregroundStyle(StrandPalette.statusWarning)
+            #endif
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityLabel(text)
     }
 
     // MARK: - Validation / build
 
+    #if os(iOS)
+    private var inputShape: RoundedRectangle { RoundedRectangle(cornerRadius: 18, style: .continuous) }
+    #else
     private var inputShape: RoundedRectangle { RoundedRectangle(cornerRadius: 10, style: .continuous) }
+    #endif
 
     /// Moving the START keeps the workout's LENGTH and carries the end with it, which is what correcting
     /// "this began an hour earlier" means. Computed from the old start before it is reassigned.

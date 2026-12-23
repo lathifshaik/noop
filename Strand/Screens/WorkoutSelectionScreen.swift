@@ -42,6 +42,12 @@ struct WorkoutSelectionScreen: View {
     @State private var query = ""
     @FocusState private var searchFocused: Bool
 
+    #if os(iOS)
+    private static let cardSpacing = NoopMetrics.rowSpacing
+    #else
+    private static let cardSpacing = NoopMetrics.space4
+    #endif
+
     private var trimmedQuery: String { query.trimmingCharacters(in: .whitespaces) }
     private var filtered: [WorkoutCatalog.Sport] { WorkoutCatalog.matching(query) }
     private var recentSports: [WorkoutCatalog.Sport] {
@@ -54,8 +60,12 @@ struct WorkoutSelectionScreen: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: NoopMetrics.space5) {
                     headerCopy
+                    #if os(iOS)
+                    WorkoutFindField(text: $query, prompt: "Search workouts").focused($searchFocused)
+                    #else
                     WorkoutSearchField(query: $query, isFocused: $searchFocused)
                         .padding(.top, NoopMetrics.space1)
+                    #endif
 
                     if showRecent {
                         recentSection
@@ -65,7 +75,7 @@ struct WorkoutSelectionScreen: View {
                         emptyResults
                             .padding(.top, NoopMetrics.space8)
                     } else {
-                        LazyVStack(spacing: NoopMetrics.space4) {
+                        LazyVStack(spacing: Self.cardSpacing) {
                             ForEach(filtered) { sport in
                                 WorkoutSelectionCard(sport: sport, actionVerb: actionVerb) {
                                     select(sport.name)
@@ -89,6 +99,9 @@ struct WorkoutSelectionScreen: View {
             .navigationBarTitleDisplayModeCompat()
             .toolbar {
                 ToolbarItem(placement: .topBarTrailingCompat) {
+                    #if os(iOS)
+                    GooseIconButton(symbol: "xmark", label: "Close") { dismiss() }
+                    #else
                     Button { dismiss() } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 15, weight: .semibold))
@@ -98,6 +111,7 @@ struct WorkoutSelectionScreen: View {
                     }
                     .nativeLiquidGlassWorkoutSelectionControl()
                     .accessibilityLabel(Text("Close"))
+                    #endif
                 }
             }
         }
@@ -106,6 +120,23 @@ struct WorkoutSelectionScreen: View {
         #endif
     }
 
+    #if os(iOS)
+    private var headerCopy: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            LiveScene(mood: .train, height: 170)
+            VStack(alignment: .leading, spacing: NoopMetrics.space1) {
+                Text(heading).font(GooseStyle.headline).foregroundStyle(StrandPalette.textPrimary)
+                    .accessibilityAddTraits(.isHeader)
+                Text(explainer).font(GooseStyle.body).foregroundStyle(StrandPalette.textSecondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(GooseStyle.blockPadding)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(GooseHue.plain.pale)
+        .clipShape(RoundedRectangle(cornerRadius: GooseStyle.heroRadius, style: .continuous))
+    }
+    #else
     private var headerCopy: some View {
         VStack(alignment: .leading, spacing: NoopMetrics.space2) {
             Text(heading)
@@ -120,12 +151,17 @@ struct WorkoutSelectionScreen: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
+    #endif
 
     private var recentSection: some View {
         VStack(alignment: .leading, spacing: NoopMetrics.space3) {
+            #if os(iOS)
+            GooseSectionTitle("Recent")
+            #else
             Text("Recent")
                 .font(StrandFont.overline).tracking(StrandFont.overlineTracking)
                 .foregroundStyle(StrandPalette.textSecondary)
+            #endif
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: NoopMetrics.space2) {
                     ForEach(recentSports) { sport in
@@ -138,9 +174,13 @@ struct WorkoutSelectionScreen: View {
 
     private var emptyResults: some View {
         VStack(spacing: NoopMetrics.space3) {
+            #if os(iOS)
+            GooseEmptyMark()
+            #else
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 28, weight: .semibold))
                 .foregroundStyle(StrandPalette.textTertiary)
+            #endif
             Text("No workouts found")
                 .font(StrandFont.headline)
                 .foregroundStyle(StrandPalette.textPrimary)
@@ -182,6 +222,25 @@ struct RecentWorkoutChip: View {
 
     private var accent: Color { StrandPalette.effortColor }
 
+    #if os(iOS)
+    var body: some View {
+        let hue = WorkoutLook.hue(sport.name)
+        Button(action: onTap) {
+            HStack(spacing: NoopMetrics.space2) {
+                Image(systemName: sportSymbol(sport.name)).foregroundStyle(hue.strong)
+                Text(sport.name).foregroundStyle(StrandPalette.textPrimary).lineLimit(1)
+            }
+            .font(GooseStyle.name)
+            .padding(.horizontal, NoopMetrics.space4)
+            .frame(minHeight: 48)
+            .background(hue.pale, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(LiquidPressStyle())
+        .accessibilityLabel(Text("\(sport.name) workout"))
+        .accessibilityHint(Text("Double tap to start"))
+    }
+    #else
     var body: some View {
         Button(action: onTap) {
             HStack(spacing: NoopMetrics.space2) {
@@ -200,6 +259,7 @@ struct RecentWorkoutChip: View {
         .accessibilityLabel(Text("\(sport.name) workout"))
         .accessibilityHint(Text("Double tap to start"))
     }
+    #endif
 }
 
 // MARK: - Activity card
@@ -216,6 +276,22 @@ struct WorkoutSelectionCard: View {
 
     var body: some View {
         Button(action: onSelect) {
+            #if os(iOS)
+            HStack(spacing: NoopMetrics.space3) {
+                GooseSpot(sportSymbol(sport.name), hue: WorkoutLook.hue(sport.name), size: 48)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(sport.name).font(GooseStyle.cardTitle).foregroundStyle(StrandPalette.textPrimary)
+                        .multilineTextAlignment(.leading)
+                    if !meta.isEmpty { WorkoutActivityMetadataView(items: meta) }
+                }
+                Spacer(minLength: NoopMetrics.space2)
+                Text(actionVerb).font(GooseStyle.button).foregroundStyle(StrandPalette.textPrimary)
+                    .padding(.horizontal, NoopMetrics.space4)
+                    .frame(minHeight: GooseStyle.minHitTarget)
+                    .background(GooseStyle.trackOnHue, in: Capsule())
+            }
+            .gooseBlock(WorkoutLook.hue(sport.name), radius: GooseStyle.cardRadius, padding: 14)
+            #else
             HStack(alignment: .center, spacing: NoopMetrics.space4) {
                 WorkoutTypeIcon(workoutType: sport.name, size: 42, weight: .medium, color: accent)
                     .frame(width: 52, height: 52)
@@ -247,6 +323,7 @@ struct WorkoutSelectionCard: View {
                 NoopPanelSurface(tint: accent, cornerRadius: 28, elevated: true)
             }
             .contentShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+            #endif
         }
         .buttonStyle(LiquidPressStyle())
         .accessibilityElement(children: .ignore)

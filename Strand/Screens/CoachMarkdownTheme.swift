@@ -152,4 +152,36 @@ extension Theme {
                 .padding(.horizontal, 10)
                 .relativeLineSpacing(.em(0.2))
         }
+
+    /// The iPhone's replies: headings sized from the reader's own text size, and numbered steps in circles.
+    static let goose = Theme.strand
+        .strong { FontWeight(.bold) }
+        .code {
+            FontFamilyVariant(.monospaced)
+            FontSize(.em(0.88))
+            BackgroundColor(GooseStyle.track)
+        }
+        .link { ForegroundColor(GooseHue.charge.strong) }
+        .heading1 { gooseHeading($0.label, size: 1.2) }
+        .heading2 { gooseHeading($0.label, size: 1.2) }
+        .heading3 { gooseHeading($0.label, size: 1.1) }
+        .heading4 { gooseHeading($0.label, size: 1) }
+        .heading5 { gooseHeading($0.label, size: 1) }
+        .heading6 { gooseHeading($0.label, size: 1) }
+        .listItem { $0.label.markdownMargin(top: .em(0.5)) }
+        .numberedListMarker { item in
+            Text("\(item.itemNumber)").font(GooseStyle.button)
+                .foregroundStyle(StrandPalette.textPrimary)
+                .frame(minWidth: 28, minHeight: 28)
+                .background(GooseHue.charge.pale, in: Circle())
+        }
+
+    private static func gooseHeading(_ label: some View, size: Double) -> some View {
+        label.markdownMargin(top: 12, bottom: 4)
+            .markdownTextStyle {
+                FontWeight(.bold)
+                FontSize(.em(size))
+                ForegroundColor(StrandPalette.textPrimary)
+            }
+    }
 }

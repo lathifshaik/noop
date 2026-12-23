@@ -40,6 +40,24 @@ public struct StatePill: View {
         self.pulsing = pulsing
     }
 
+    #if os(iOS)
+    @Environment(\.gooseSurfaceHue) private var surface
+
+    /// The chip's colour. Neutral stays grey.
+    private var hue: GooseHue { tone == .neutral ? .plain : GooseHue.closest(to: tone.color) }
+
+    public var body: some View {
+        HStack(spacing: 6) {
+            if showsDot { ConnectionDot(tone: tone, pulsing: pulsing, size: 8) }
+            Text(title).font(GooseStyle.label).foregroundStyle(StrandPalette.textPrimary)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(hue.chipFill(on: surface), in: Capsule())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+    }
+    #else
     public var body: some View {
         HStack(spacing: 6) {
             if showsDot {
@@ -63,6 +81,7 @@ public struct StatePill: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
     }
+    #endif
 }
 
 // MARK: - ConnectionDot
@@ -75,6 +94,7 @@ public struct ConnectionDot: View {
     public var pulsing: Bool
     public var size: CGFloat
 
+    #if !os(iOS)
     @State private var animate = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Low Power Mode / "Reduce motion in NOOP". This halo is a `repeatForever` loop that never
@@ -83,6 +103,7 @@ public struct ConnectionDot: View {
     @ObservedObject private var motion = NoopMotionState.shared
     private var poseStill: Bool { motion.poseStill(reduceMotion) }
     @Environment(\.colorScheme) private var scheme
+    #endif
 
     public init(tone: StrandTone = .positive, pulsing: Bool = false, size: CGFloat = 9) {
         self.tone = tone
@@ -91,6 +112,14 @@ public struct ConnectionDot: View {
     }
 
     public var body: some View {
+        #if os(iOS)
+        // Still on the phone: a ring marks "live" without a loop running in the background.
+        Circle()
+            .fill(tone.color)
+            .frame(width: size, height: size)
+            .overlay(Circle().inset(by: -3).strokeBorder(tone.color.opacity(pulsing ? 0.35 : 0), lineWidth: 2))
+            .accessibilityHidden(true)
+        #else
         ZStack {
             // Dark-mode only (#review): AdditiveBloom used to hide this expanding ring on light
             // (content.opacity(0)); now that we drop the offscreen bloom, gate it explicitly so light
@@ -118,6 +147,7 @@ public struct ConnectionDot: View {
         .onAppear { if pulsing && !poseStill { animate = true } }
         .animation(pulsing && !poseStill ? StrandMotion.breathe : nil, value: animate)
         .accessibilityHidden(true)
+        #endif
     }
 }
 

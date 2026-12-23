@@ -55,6 +55,12 @@ struct StrandiOSApp: App {
         // #1008: pin the pre-change Overnight-only default for existing installs before
         // anything reads it. Idempotent; a no-op on fresh installs and after the first launch.
         PuffinExperiment.migrateContinuousHrvOvernightDefault()
+        // The redesigned iPhone screens are drawn for a light page. Move an existing install to it once;
+        // Settings still offers Dark and System, and a later choice there is never touched.
+        if !UserDefaults.standard.bool(forKey: "goose.lightLookApplied") {
+            UserDefaults.standard.set(true, forKey: "goose.lightLookApplied")
+            UserDefaults.standard.set(AppearanceMode.light.rawValue, forKey: AppearanceMode.storageKey)
+        }
         #if DEBUG
         // DEBUG-only promo-screenshot harness: when launched with `--demo-hour <Int>`, pin Today to that
         // hour's day-cycle scene + a per-hour stat frame. No-op (active stays nil) when the arg is absent.

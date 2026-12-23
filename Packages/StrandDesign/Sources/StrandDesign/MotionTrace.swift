@@ -44,6 +44,26 @@ public struct MotionTrace: View {
     /// creating one.
     static func peak(of epochs: [Double]) -> Double { max(epochs.max() ?? 0, 0) }
 
+    #if os(iOS)
+    /// Small rounded bars over the same width as the night above. Each stands for a few minutes.
+    public var body: some View {
+        let shown = GooseGraph.thin(epochs.map { max(0, $0) }, to: 48).compactMap { $0 }
+        let top = Self.peak(of: shown), hue = GooseHue.closest(to: tint)
+        Canvas { ctx, size in
+            let step = size.width / CGFloat(max(1, shown.count)), bar = min(10, step * 0.68)
+            for (i, value) in shown.enumerated() {
+                let share = top > 0 ? value / top : 0
+                let tall = max(min(bar, size.height), size.height * share)
+                let rect = CGRect(x: CGFloat(i) * step + (step - bar) / 2, y: size.height - tall, width: bar, height: tall)
+                ctx.fill(Path(roundedRect: rect, cornerRadius: bar / 2), with: .color(share > 0.5 ? hue.strong : hue.mid))
+            }
+        }
+        .frame(height: height)
+        .accessibilityElement()
+        .accessibilityLabel(Text("Movement during sleep"))
+        .accessibilityValue(Text(Self.accessibilitySummary(epochs: epochs, peak: Self.peak(of: epochs))))
+    }
+    #else
     public var body: some View {
         GeometryReader { geo in
             let w = geo.size.width
@@ -96,6 +116,7 @@ public struct MotionTrace: View {
         }
         .frame(height: height)
     }
+    #endif
 
     /// One screen point per epoch: x spread evenly across the width (matching the hypnogram's left→right
     /// time mapping), y the magnitude normalised to the night's peak (0 at the baseline, full at the top).

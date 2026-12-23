@@ -262,6 +262,48 @@ public struct OverviewHRChart: View {
         return nearestTrendPoint(to: date, in: points)
     }
 
+    #if os(iOS)
+    private struct Slot: Identifiable {
+        let start: Date, end: Date
+        let low: Double, high: Double
+        let busy: Bool
+        var id: Date { start }
+    }
+
+    /// The readings on screen as low-to-high capsules, one per slot of time. Slots are counted from a fixed
+    /// moment, so panning slides them instead of reshuffling what each one holds. Empty slots draw nothing.
+    private var slots: [Slot] {
+        let from = xDomain.lowerBound.timeIntervalSince1970, to = xDomain.upperBound.timeIntervalSince1970
+        let length = max(1, (to - from) / 44), scale = valueRange.upperBound - valueRange.lowerBound
+        // The shortest capsule still has to look like one.
+        let least = scale * 0.05, busy = valueRange.lowerBound + scale * 0.6
+        var out: [Slot] = []
+        var current: Int?, low = 0.0, high = 0.0
+        func close() {
+            guard let current else { return }
+            let short = max(0, least - (high - low)) / 2, start = Double(current) * length
+            out.append(Slot(start: Date(timeIntervalSince1970: start + length * 0.12),
+                            end: Date(timeIntervalSince1970: start + length * 0.88),
+                            low: low - short, high: high + short, busy: high >= busy))
+        }
+        for p in points {
+            let t = p.date.timeIntervalSince1970
+            if t < from - length { continue }
+            if t > to + length { break }
+            let here = Int((t / length).rounded(.down))
+            if here == current {
+                low = min(low, p.value)
+                high = max(high, p.value)
+            } else {
+                close()
+                (current, low, high) = (here, p.value, p.value)
+            }
+        }
+        close()
+        return out
+    }
+    #endif
+
     // MARK: Mark layers
     //
     // Only lines/bands live as Chart marks. All text labels + workout glyphs are drawn in the
@@ -269,12 +311,14 @@ public struct OverviewHRChart: View {
     // and gets clipped by the card's fixed height on 13, so we position labels ourselves.
 
     @ChartContentBuilder private var marks: some ChartContent {
+        #if !os(iOS)
         // Styles depend on the chart, not the individual sample. Share them across marks so a
         // dense HR series does not recreate the same gradient for every line and area vertex.
         let areaFill = LinearGradient(
             colors: [StrandPalette.sample(stops: gradient.toStops(), at: unit(averageValue)).opacity(0.28), .clear],
             startPoint: .top, endPoint: .bottom)
         let lineStroke = valueGradient
+        #endif
         // Sleep band — shaded region behind the curve (drawn first so the HR line/area sit on top).
         if let sleep, sleep.end > xDomain.lowerBound {
             RectangleMark(
@@ -284,6 +328,15 @@ public struct OverviewHRChart: View {
             .foregroundStyle(StrandPalette.sleepDeep.opacity(0.32))
         }
 
+        #if os(iOS)
+        let hue = GooseHue.closest(to: gradient.stops.last?.color)
+        ForEach(slots) { slot in
+            RectangleMark(xStart: .value("From", slot.start), xEnd: .value("To", slot.end),
+                          yStart: .value("Low", slot.low), yEnd: .value("High", slot.high))
+                .cornerRadius(8)
+                .foregroundStyle(hue.strong.opacity(slot.busy ? 1 : 0.6))
+        }
+        #else
         ForEach(displayPoints) { p in
             AreaMark(x: .value("Time", p.date), y: .value("BPM", p.value))
                 .interpolationMethod(.catmullRom)
@@ -295,6 +348,7 @@ public struct OverviewHRChart: View {
                 .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
                 .foregroundStyle(lineStroke)
         }
+        #endif
 
         // Wake divider — the sleep→day boundary. Always shown with a sleep band so the band reads
         // even before recovery calibrates (when the gold recovery rule is absent).
@@ -633,7 +687,9 @@ private struct WorkoutBadge: View {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(tint)
             )
+            #if !os(iOS)
             .shadow(color: tint.opacity(0.5), radius: 4, y: 1)
+            #endif
             .allowsHitTesting(false)
     }
 }

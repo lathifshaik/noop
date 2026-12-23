@@ -82,6 +82,28 @@ public struct TypicalRangeBar: View {
         return lo <= hi ? lo...hi : hi...lo
     }
 
+    #if os(iOS)
+    /// A fat bar, with a tick at each end of the usual range.
+    public var body: some View {
+        let tall = max(height, 14)
+        GeometryReader { geo in
+            let w = geo.size.width
+            ZStack(alignment: .leading) {
+                Capsule().fill(GooseStyle.track)
+                if clampedValue > 0 { Capsule().fill(color).frame(width: max(tall, w * clampedValue)) }
+                if let t = clampedTypical, t.upperBound > t.lowerBound {
+                    ForEach([t.lowerBound, t.upperBound], id: \.self) { end in
+                        Capsule().fill(StrandPalette.textPrimary).frame(width: 3, height: tall + 6)
+                            .offset(x: min(w - 3, max(0, w * end - 1.5)))
+                    }
+                }
+            }
+        }
+        .frame(height: tall)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(axLabel))
+    }
+    #else
     public var body: some View {
         GeometryReader { geo in
             let w = geo.size.width
@@ -116,6 +138,7 @@ public struct TypicalRangeBar: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(axLabel))
     }
+    #endif
 
     private var axLabel: String {
         let pct = Int((clampedValue * 100).rounded())
@@ -175,7 +198,7 @@ public struct TypicalRangeRow: View {
 
             // Label + coloured value.
             HStack(spacing: 6) {
-                Text(label.uppercased())
+                Text(label.labelCased)
                     .font(StrandFont.overline)
                     .tracking(StrandFont.overlineTracking)
                     .foregroundStyle(StrandPalette.textPrimary)

@@ -43,48 +43,12 @@ struct LiveWorkoutView: View {
     private var zone: Int { model.bpm.map { zoneSet.zoneNumber(forBPM: Double($0)) } ?? 0 }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: NoopMetrics.sectionSpacing) {
-                let cards: [AnyView] = [
-                    AnyView(header),
-                    AnyView(timeBlock),
-                    AnyView(heartRateBlock),
-                    AnyView(effortGauge),
-                    AnyView(zoneSection),
-                    AnyView(statsGrid),
-                    // Live GPS distance + pace (#1195) — a self-gating leaf owning its own recorder
-                    // observation, so a GPS fix re-renders only this card. Renders nothing until the first
-                    // accepted fix, so non-GPS / denied sessions leave the stack unchanged.
-                    AnyView(DistancePaceRowIfPresent(recorder: model.gpsRecorder)),
-                ]
-                ForEach(Array(cards.enumerated()), id: \.offset) { index, card in
-                    card.staggeredAppear(index: index)
-                }
-                // Live-observing leaf: renders the sensor row (and its entrance stagger) only when a
-                // standard fitness sensor is feeding metrics, refreshing on its own packets without
-                // re-rendering the HR hero / effort gauge above (scroll-stutter isolation).
-                SensorRowIfPresent()
-            }
-            .screenPadding()
-            .padding(.vertical, NoopMetrics.space6)
-            .padding(.bottom, NoopMetrics.space8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        #if os(iOS)
-        // #697/#horizontal-swipe parity, see ScreenScaffold. This is the full-screen in-exercise
-        // tracker, up for the whole workout, so worth the same defensive fix.
-        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-        #endif
-        // Floating end / elapsed / sport-type controls sit in the bottom safe area so the scroll
-        // content never owns the chrome and the timer can stay screen-centered.
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            bottomControlRow
-        }
-        // A scenic Effort-tinted backdrop behind the whole in-exercise screen, fading to the base — the
-        // live workout reads as an Effort-world hero, not a flat panel.
-        .background {
-            ScenicHeroBackground(domain: .effort)
-                .ignoresSafeArea()
+        Group {
+            #if os(iOS)
+            goosePage
+            #else
+            console
+            #endif
         }
         // If the workout ended elsewhere (process restart cleared it), close the screen.
         .onChangeCompat(of: model.activeWorkout == nil) { gone in if gone { onClose() } }
@@ -128,6 +92,133 @@ struct LiveWorkoutView: View {
         }
     }
 
+    #if os(iOS)
+    // MARK: - iPhone page
+
+    private var goosePage: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                if let workout = model.activeWorkout {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(WorkoutSource.displaySport(workout.sport)).font(GooseStyle.screenTitle)
+                            .foregroundStyle(StrandPalette.textPrimary).accessibilityAddTraits(.isHeader)
+                        Spacer(minLength: NoopMetrics.space3)
+                        GooseIconButton(symbol: "chevron.down", label: "Close") { onClose() }
+                    }
+                    LiveHero(name: String(localized: "Heart rate"), caption: "",
+                             status: workout.isPaused ? String(localized: "Paused") : String(localized: "Recording workout"),
+                             statusHue: workout.isPaused ? .plain : .heart, syncing: nil, showsTrace: false, workout: workout)
+                    LiveWorkoutFigures(workout: workout, effortScale: effortScale)
+                    gooseEffort(workout)
+                    DistancePaceRowIfPresent(recorder: model.gpsRecorder)
+                    SensorRowIfPresent()
+                }
+            }
+            .padding(.horizontal, NoopMetrics.screenHPadding)
+            .padding(.vertical, NoopMetrics.space6)
+            .frame(maxWidth: 700, alignment: .leading)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .safeAreaInset(edge: .bottom, spacing: 0) { gooseControls }
+        .background(StrandPalette.surfaceBase.ignoresSafeArea())
+    }
+
+    /// How hard the session is so far, in words. Its number is the Effort tile above.
+    private func gooseEffort(_ workout: AppModel.ActiveWorkout) -> some View {
+        let fraction = min(max(workout.liveStrain / 100, 0), 1)
+        return VStack(alignment: .leading, spacing: NoopMetrics.rowSpacing) {
+            HStack {
+                Text("Effort building").font(GooseStyle.name)
+                Spacer()
+                Text(workout.samples.isEmpty ? "–" : StrainGauge.stateLabel(forFraction: fraction).localizedCapitalized)
+                    .font(GooseStyle.rowNumber)
+            }
+            .foregroundStyle(StrandPalette.textPrimary)
+            GooseCompareBar(fraction, color: GooseHue.effort.strong, track: GooseStyle.trackOnHue)
+        }
+        .gooseBlock(.effort)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var gooseControls: some View {
+        let paused = model.activeWorkout?.isPaused == true
+        return HStack(spacing: NoopMetrics.rowSpacing) {
+            Button { showDeleteConfirm = true } label: { roundIcon("trash", GooseHue.heart.strong) }
+                .accessibilityLabel(Text("Delete"))
+            Button { model.toggleWorkoutPause() } label: {
+                roundIcon(paused ? "play.fill" : "pause.fill", StrandPalette.textPrimary)
+            }
+            .accessibilityLabel(Text(paused ? "Resume" : "Pause"))
+            if let workout = model.activeWorkout {
+                LiveElapsed(workout: workout, font: GooseStyle.factNumber).frame(maxWidth: .infinity)
+            }
+            Button("End workout") { showEndConfirm = true }
+                .buttonStyle(WorkoutButtonStyle(kind: .heart))
+                .accessibilityHint(Text("Stops recording and saves what's captured so far"))
+        }
+        .buttonStyle(LiquidPressStyle())
+        .padding(NoopMetrics.space2)
+        .background(GooseHue.plain.pale, in: RoundedRectangle(cornerRadius: 35, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 35, style: .continuous).strokeBorder(GooseStyle.track))
+        .padding(.horizontal, NoopMetrics.space4)
+        .padding(.vertical, NoopMetrics.space2)
+    }
+
+    private func roundIcon(_ symbol: String, _ color: Color) -> some View {
+        Image(systemName: symbol).font(GooseStyle.cardTitle).foregroundStyle(color)
+            .frame(width: 54, height: 54)
+            .background(GooseStyle.track, in: Circle())
+            .contentShape(Circle())
+    }
+    #endif
+
+    private var console: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: NoopMetrics.sectionSpacing) {
+                let cards: [AnyView] = [
+                    AnyView(header),
+                    AnyView(timeBlock),
+                    AnyView(heartRateBlock),
+                    AnyView(effortGauge),
+                    AnyView(zoneSection),
+                    AnyView(statsGrid),
+                    // Live GPS distance + pace (#1195) — a self-gating leaf owning its own recorder
+                    // observation, so a GPS fix re-renders only this card. Renders nothing until the first
+                    // accepted fix, so non-GPS / denied sessions leave the stack unchanged.
+                    AnyView(DistancePaceRowIfPresent(recorder: model.gpsRecorder)),
+                ]
+                ForEach(Array(cards.enumerated()), id: \.offset) { index, card in
+                    card.staggeredAppear(index: index)
+                }
+                // Live-observing leaf: renders the sensor row (and its entrance stagger) only when a
+                // standard fitness sensor is feeding metrics, refreshing on its own packets without
+                // re-rendering the HR hero / effort gauge above (scroll-stutter isolation).
+                SensorRowIfPresent()
+            }
+            .screenPadding()
+            .padding(.vertical, NoopMetrics.space6)
+            .padding(.bottom, NoopMetrics.space8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        #if os(iOS)
+        // #697/#horizontal-swipe parity, see ScreenScaffold. This is the full-screen in-exercise
+        // tracker, up for the whole workout, so worth the same defensive fix.
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        #endif
+        // Floating end / elapsed / sport-type controls sit in the bottom safe area so the scroll
+        // content never owns the chrome and the timer can stay screen-centered.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            bottomControlRow
+        }
+        // A scenic Effort-tinted backdrop behind the whole in-exercise screen, fading to the base — the
+        // live workout reads as an Effort-world hero, not a flat panel.
+        .background {
+            ScenicHeroBackground(domain: .effort)
+                .ignoresSafeArea()
+        }
+    }
+
     private var header: some View {
         HStack(alignment: .center) {
             HStack(spacing: NoopMetrics.space1) {
@@ -138,7 +229,7 @@ struct LiveWorkoutView: View {
                     if model.activeWorkout?.isPaused == true { Text("Paused") }
                     else { Text("Recording workout") }
                 }
-                .textCase(.uppercase)
+                .labelCase()
                 .font(StrandFont.overline).tracking(StrandFont.overlineTracking)
                 .foregroundStyle(StrandPalette.metricRose)
             }
@@ -158,7 +249,7 @@ struct LiveWorkoutView: View {
         Group {
             if let workout = model.activeWorkout {
                 VStack(spacing: NoopMetrics.space1) {
-                    Text("TIME")
+                    Text(String(localized: "TIME").labelCased)
                         .font(StrandFont.overline).tracking(StrandFont.overlineTracking)
                         .foregroundStyle(StrandPalette.textSecondary)
                     TimelineView(.periodic(from: .now, by: 1)) { _ in
@@ -177,7 +268,7 @@ struct LiveWorkoutView: View {
     private var heartRateBlock: some View {
         let tint = zone >= 1 ? StrandPalette.hrZoneColor(zone) : StrandPalette.effortColor
         return VStack(spacing: NoopMetrics.space1) {
-            Text("HEART RATE")
+            Text(String(localized: "HEART RATE").labelCased)
                 .font(StrandFont.overline).tracking(StrandFont.overlineTracking)
                 .foregroundStyle(StrandPalette.textSecondary)
             if let bpm = model.bpm {
@@ -225,7 +316,7 @@ struct LiveWorkoutView: View {
             .accessibilityLabel(effortAccessibilityLabel)
             .accessibilityValue(Text(StrainGauge.stateLabel(forFraction: fraction)))
 
-            Text("EFFORT BUILDING")
+            Text(String(localized: "EFFORT BUILDING").labelCased)
                 .font(StrandFont.overline).tracking(StrandFont.overlineTracking)
                 .foregroundStyle(StrandPalette.effortColor)
             Text(StrainGauge.stateLabel(forFraction: fraction))
@@ -241,7 +332,7 @@ struct LiveWorkoutView: View {
         let tint = zone >= 1 ? StrandPalette.hrZoneColor(zone) : StrandPalette.effortColor
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("HR ZONE")
+                Text(String(localized: "HR ZONE").labelCased)
                     .font(StrandFont.overline).tracking(StrandFont.overlineTracking)
                     .foregroundStyle(StrandPalette.textSecondary)
                 Spacer()
@@ -508,9 +599,17 @@ private struct SensorRowIfPresent: View {
                 live.sensorSpeedKmh, system: distanceUnitSystem)
             let cadence = LiveState.formatCadence(live.sensorCadence)
             let power = LiveState.formatPowerWatts(live.sensorPowerWatts)
+            #if os(iOS)
+            GooseSectionTitle("Sensor")
+            HStack(spacing: NoopMetrics.rowSpacing) {
+                if let speed { GooseFact("Speed", value: speed, hue: .oxygen) }
+                if let cadence { GooseFact("Cadence", value: "\(cadence)", unit: String(localized: "per min"), hue: .rest) }
+                if let power { GooseFact("Power", value: "\(power)", unit: "W", hue: .warm) }
+            }
+            #else
             NoopCard(padding: NoopMetrics.cardInnerPadding, tint: StrandPalette.effortColor) {
                 VStack(alignment: .leading, spacing: NoopMetrics.space3) {
-                    Text("SENSOR")
+                    Text(String(localized: "SENSOR").labelCased)
                         .font(StrandFont.overline).tracking(StrandFont.overlineTracking)
                         .foregroundStyle(StrandPalette.textSecondary)
                     HStack(spacing: NoopMetrics.gap) {
@@ -521,6 +620,7 @@ private struct SensorRowIfPresent: View {
                 }
             }
             .staggeredAppear(index: 7)
+            #endif
         }
     }
 
@@ -566,17 +666,26 @@ private struct DistancePaceRowIfPresent: View {
         // after a GPS one would show the previous session's stale distance. Together they mean "a GPS
         // recording is live AND has at least one accepted fix" — the Android `gpsEnabled && track` twin.
         if recorder.isRecording, recorder.pointCount > 0 {
+            #if os(iOS)
+            HStack(spacing: NoopMetrics.rowSpacing) {
+                GooseFact("Distance", value: UnitFormatter.distanceFromMeters(recorder.distanceM, system: distanceUnitSystem),
+                          hue: .charge)
+                GooseFact("Pace", value: UnitFormatter.paceFromSecPerKm(recorder.paceSecPerKm, system: distanceUnitSystem),
+                          hue: .effort)
+            }
+            #else
             NoopCard(padding: NoopMetrics.cardInnerPadding, tint: StrandPalette.effortColor) {
                 HStack(spacing: 0) {
                     // "Distance"/"Pace" are already localized (reused from the detail view); uppercased for
                     // the caps stat grid, exactly as the detail route stats do.
-                    stat(String(localized: "Distance").uppercased(),
+                    stat(String(localized: "Distance").labelCased,
                          UnitFormatter.distanceFromMeters(recorder.distanceM, system: distanceUnitSystem))
                     statDivider
-                    stat(String(localized: "Pace").uppercased(),
+                    stat(String(localized: "Pace").labelCased,
                          UnitFormatter.paceFromSecPerKm(recorder.paceSecPerKm, system: distanceUnitSystem))
                 }
             }
+            #endif
         }
     }
 

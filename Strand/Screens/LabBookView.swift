@@ -50,34 +50,7 @@ struct LabBookView: View {
     @State private var csvFailed = false
 
     var body: some View {
-        ScreenScaffold(
-            title: "Lab Book",
-            subtitle: "Your bloods, BP and body numbers. Kept private, on \(Platform.deviceNounPhrase).",
-            onRefresh: { await load() },
-            // PERF: the column ends in one `categorySection` per marker category (bloods / BP / body / …),
-            // each carrying its own sparkline-bearing cards. The LazyVStack path builds the off-screen
-            // categories on demand — byte-identical layout — so a logbook with many categories doesn't
-            // render every section + sparkline up-front.
-            lazy: true,
-            // Liquid finish: the day-of-sky backdrop, so Lab Book sits in the same liquid atmosphere as
-            // Today and the other analysis screens.
-            topBackground: liquidScaffoldSky()
-        ) {
-            VStack(alignment: .leading, spacing: NoopMetrics.sectionGap) {
-                headerCard
-                importCard
-                if !loaded {
-                    ComingSoon(what: "Reading your logbook…", symbol: "books.vertical")
-                } else if markers.isEmpty {
-                    emptyState
-                } else {
-                    ForEach(orderedCategories, id: \.self) { category in
-                        categorySection(category)
-                    }
-                }
-                disclaimerNote
-            }
-        }
+        page
         .task(id: repo.refreshSeq) { await load() }
         .sheet(isPresented: $showingEditor) {
             MarkerEditorView { drafts in
@@ -105,6 +78,197 @@ struct LabBookView: View {
             }
         }
     }
+
+    #if os(iOS)
+    private var page: some View {
+        ScreenScaffold(title: "Lab Book", onRefresh: { await load() }, lazy: true, trailing: {
+            GooseIconButton(symbol: "info.circle", label: "What Lab Book is (and isn't)") { showingDisclaimer = true }
+        }) {
+            LazyVStack(alignment: .leading, spacing: NoopMetrics.space3) {
+                gooseTop
+                if !loaded {
+                    ComingSoon(what: "Reading your logbook…", symbol: "books.vertical")
+                } else if markers.isEmpty {
+                    gooseEmpty
+                } else {
+                    ForEach(orderedCategories.filter { !Self.wordCategories.contains($0) && $0 != .other }, id: \.self) { gooseCategory($0) }
+                    gooseWordTiles
+                    if orderedCategories.contains(.other) { gooseCategory(.other) }
+                }
+                gooseImport
+                gooseDisclaimer
+            }
+        }
+    }
+
+    /// Imaging and notes are usually words, so they sit as tiles instead of rows with a graph.
+    private static let wordCategories: [LabMarkerCategory] = [.imaging, .appointmentNote]
+
+    private var gooseTop: some View {
+        let keys = Set(markers.map(\.markerKey)).count
+        return VStack(alignment: .leading, spacing: NoopMetrics.space3) {
+            if loaded {
+                HStack(alignment: .top, spacing: 26) {
+                    LabBookCount(count: keys, words: keys == 1 ? String(localized: "marker tracked")
+                                                               : String(localized: "markers tracked"))
+                    LabBookCount(count: markers.count, words: markers.count == 1 ? String(localized: "reading")
+                                                                                 : String(localized: "readings"))
+                }
+                .padding(.horizontal, NoopMetrics.space1)
+            }
+            Button("Add a reading") { showingEditor = true }
+                .buttonStyle(SettingsButtonStyle())
+                .accessibilityLabel("Add a marker reading")
+            HStack(alignment: .top, spacing: NoopMetrics.space3) {
+                Image(systemName: "lock").font(GooseStyle.button).foregroundStyle(StrandPalette.textPrimary)
+                    .accessibilityHidden(true)
+                HealthWords(String(localized: "All stays on \(Platform.deviceNounPhrase). Nothing is sent anywhere.") + " "
+                            + settingsText("It's a notebook, not a lab. NOOP lines up the numbers you enter. It doesn't test, read, or judge them. Not medical advice."))
+            }
+            .padding(.horizontal, 10)
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    private var gooseEmpty: some View {
+        HStack(alignment: .top, spacing: NoopMetrics.space3) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Keep your own numbers here").font(GooseStyle.cardTitle).foregroundStyle(StrandPalette.textPrimary)
+                HealthWords(healthText(String(localized: "Type in a blood-pressure reading or a cholesterol value from your last appointment. It stays on \(Platform.deviceNounPhrase), and over time you'll see how it lines up with your sleep, heart rate and recovery.")),
+                            font: GooseStyle.body)
+            }
+            GooseEmptyMark()
+        }
+        .gooseBlock(.oxygen)
+    }
+
+    private func gooseCategory(_ category: LabMarkerCategory) -> some View {
+        let keys = markerKeys(in: category), hue = LabBookLook.hue(category)
+        return VStack(alignment: .leading, spacing: NoopMetrics.space1) {
+            HealthEnds(alignment: .firstTextBaseline) {
+                Text(category.displayName).font(GooseStyle.sectionTitle).foregroundStyle(StrandPalette.textPrimary)
+                    .accessibilityAddTraits(.isHeader)
+            } trailing: {
+                Text(keys.count == 1 ? "1 marker" : "\(keys.count) markers").font(GooseStyle.label)
+                    .foregroundStyle(StrandPalette.textSecondary)
+            }
+            ForEach(keys, id: \.self) { key in
+                let series = readings(for: key), latest = series.last
+                Button { detailKey = key } label: {
+                    LabBookRow(name: displayName(for: key), when: latest.map { LabBookFormat.day($0.takenAt) } ?? "",
+                               values: series.compactMap(\.value),
+                               value: latest?.value.map { LabBookFormat.value($0, key: key) },
+                               unit: latest?.unit ?? "", words: latest?.valueText, hue: hue)
+                }
+                .buttonStyle(SettingsPressStyle())
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(spokenRow(key, series))
+                .accessibilityAddTraits(.isButton)
+            }
+        }
+        .gooseBlock(hue)
+    }
+
+    private func spokenRow(_ key: String, _ series: [LabMarkerRow]) -> String {
+        String(localized: "\(displayName(for: key)), latest \(latestLabel(series.last, key: key)), \(series.count) readings")
+    }
+
+    @ViewBuilder private var gooseWordTiles: some View {
+        let found = orderedCategories.filter { Self.wordCategories.contains($0) }
+            .flatMap { category in markerKeys(in: category).map { (category: category, key: $0) } }
+        if !found.isEmpty {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: NoopMetrics.space3, alignment: .top)],
+                      spacing: NoopMetrics.space3) {
+                ForEach(found, id: \.key) { item in
+                    let series = readings(for: item.key)
+                    Button { detailKey = item.key } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.category.displayName).font(GooseStyle.caption)
+                                .foregroundStyle(StrandPalette.textSecondary)
+                            Text(displayName(for: item.key)).font(GooseStyle.name)
+                            Text(healthText(latestLabel(series.last, key: item.key))).font(GooseStyle.body)
+                            if let latest = series.last {
+                                Text(LabBookFormat.day(latest.takenAt)).font(GooseStyle.caption)
+                                    .foregroundStyle(StrandPalette.textSecondary)
+                            }
+                        }
+                        .foregroundStyle(StrandPalette.textPrimary)
+                        .multilineTextAlignment(.leading)
+                        .gooseBlock(radius: GooseStyle.cardRadius, padding: 14)
+                    }
+                    .buttonStyle(LiquidPressStyle())
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(spokenRow(item.key, series))
+                    .accessibilityAddTraits(.isButton)
+                }
+            }
+        }
+    }
+
+    private var gooseImport: some View {
+        VStack(alignment: .leading, spacing: NoopMetrics.space3) {
+            HealthEnds(alignment: .center) {
+                Text("Import readings").font(GooseStyle.cardTitle).foregroundStyle(StrandPalette.textPrimary)
+                    .accessibilityAddTraits(.isHeader)
+            } trailing: {
+                Button { presentCsvImporter() } label: {
+                    HStack(spacing: NoopMetrics.space2) {
+                        if csvImporting { ProgressView() }
+                        Text(csvImporting ? "Importing…" : "Choose CSV")
+                    }
+                }
+                .buttonStyle(SettingsButtonStyle(tone: .grey, wide: false))
+                .disabled(csvImporting)
+                .accessibilityLabel("Choose a markers CSV file to import")
+            }
+            HealthWords(String(localized: "Bring in a markers CSV (date, marker, value, unit). Names that match the catalog fold onto your existing markers; anything else comes in as a custom marker. Rows that can't be read are skipped and counted, never guessed. Everything you import stays on \(Platform.deviceNounPhrase)."))
+            if let csvSummary {
+                HStack(spacing: 10) {
+                    GooseSpot(csvFailed ? "exclamationmark" : "checkmark", hue: csvFailed ? .effort : .charge, size: 32)
+                    HealthWords(LabBookLook.plain(csvSummary), font: GooseStyle.bodyStrong, color: StrandPalette.textPrimary)
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .gooseBlock()
+    }
+
+    private var gooseDisclaimer: some View {
+        VStack(alignment: .leading, spacing: NoopMetrics.space1) {
+            HealthWords(settingsText("Lab Book is a private notebook, not a medical service. NOOP stores and lines up the numbers you enter. It doesn't test, read, diagnose, or advise. Your records never leave \(Platform.deviceNounPhrase); there's no account or cloud, so it isn't \"HIPAA-covered.\" Always rely on your doctor or pharmacist to interpret results."))
+            Button { showingDisclaimer = true } label: { HealthGo(String(localized: "Read the full note")) }
+                .buttonStyle(SettingsPressStyle())
+                .accessibilityLabel("Read the full Lab Book note")
+        }
+        .gooseBlock(.warm)
+    }
+    #else
+    private var page: some View {
+        ScreenScaffold(
+            title: "Lab Book",
+            subtitle: "Your bloods, BP and body numbers. Kept private, on \(Platform.deviceNounPhrase).",
+            onRefresh: { await load() },
+            // PERF: the LazyVStack path builds off-screen category sections and their sparklines on demand.
+            lazy: true,
+            topBackground: liquidScaffoldSky()
+        ) {
+            VStack(alignment: .leading, spacing: NoopMetrics.sectionGap) {
+                headerCard
+                importCard
+                if !loaded {
+                    ComingSoon(what: "Reading your logbook…", symbol: "books.vertical")
+                } else if markers.isEmpty {
+                    emptyState
+                } else {
+                    ForEach(orderedCategories, id: \.self) { category in
+                        categorySection(category)
+                    }
+                }
+                disclaimerNote
+            }
+        }
+    }
+    #endif
 
     // MARK: - Header (count + scope + actions)
 
@@ -611,6 +775,11 @@ private struct MarkerDetailView: View {
     @State private var pairs: [WindowedPair] = []
     @State private var correlation: Correlation?
     @State private var computing = false
+    #if os(iOS)
+    @AppStorage(UnitPrefs.systemKey) private var unitSystemRaw = UnitSystem.metric.rawValue
+    @AppStorage(UnitPrefs.temperatureKey) private var temperatureRaw = ""
+    @AppStorage(UnitPrefs.effortScaleKey) private var effortScaleRaw = EffortScale.hundred.rawValue
+    #endif
 
     private var displayName: String {
         MarkerCatalog.definition(for: markerKey)?.displayName ?? LabBookView.humanise(markerKey)
@@ -619,6 +788,207 @@ private struct MarkerDetailView: View {
     private var numericReadings: [LabMarkerRow] { readings.filter { $0.value != nil } }
 
     var body: some View {
+        page
+        #if os(iOS)
+        .presentationDragIndicator(.visible)
+        #else
+        // Fixed frame — a macOS sheet around a ScrollView needs a definite height or its rows
+        // collapse to the top and overlap (the "Add a reading" layout bug).
+        .frame(width: 520, height: 720)
+        #endif
+        .background(StrandPalette.surfaceBase)
+    }
+
+    #if os(iOS)
+    private var page: some View {
+        ScreenScaffold(title: LocalizedStringKey(displayName), lazy: true, trailing: {
+            GooseIconButton(symbol: "xmark", label: "Close") { dismiss() }
+        }) {
+            LazyVStack(alignment: .leading, spacing: NoopMetrics.space3) {
+                gooseTrend
+                if !numericReadings.isEmpty { gooseCompare }
+                gooseHistory
+                SettingsNote(settingsText("These are your own numbers shown back to you. NOOP doesn't decide whether any value is normal, high or low."))
+            }
+        }
+    }
+
+    private var gooseTrend: some View {
+        let rows = numericReadings, step = max(1, Int((Double(rows.count) / 5).rounded(.up)))
+        let bars = rows.enumerated().map { i, row in
+            // Counted back from the newest, so the latest date is always one of those named.
+            GooseBar((rows.count - 1 - i) % step == 0 ? LabBookLook.shortDay(row.day) : "", row.value,
+                     detail: LabBookFormat.dayFromKey(row.day))
+        }
+        return VStack(alignment: .leading, spacing: 10) {
+            HealthEnds {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Latest").font(GooseStyle.name).foregroundStyle(StrandPalette.textPrimary)
+                    if let latest = readings.last {
+                        if let value = latest.value {
+                            GooseNumber(LabBookFormat.value(value, key: markerKey), unit: latest.unit, font: GooseStyle.heroNumber)
+                        } else {
+                            Text(latest.valueText ?? "–").font(GooseStyle.tileNumber)
+                                .foregroundStyle(StrandPalette.textPrimary)
+                        }
+                    }
+                }
+                .accessibilityElement(children: .combine)
+            } trailing: {
+                HealthTag(readings.count == 1 ? String(localized: "1 reading") : String(localized: "\(readings.count) readings"))
+            }
+            if bars.count > 1 {
+                GoosePillars(bars, hue: .oxygen, format: { LabBookFormat.value($0, key: markerKey) })
+            }
+            HealthWords(LabBookLook.plain(trendSentence), font: GooseStyle.body)
+            if let ref = latestReferenceText { HealthWords(String(localized: "From your report: \(ref)")) }
+        }
+        .gooseBlock(.oxygen)
+    }
+
+    private var gooseCompare: some View {
+        VStack(alignment: .leading, spacing: NoopMetrics.space3) {
+            GooseSectionTitle("Compare with a signal")
+            VStack(alignment: .leading, spacing: NoopMetrics.space3) {
+                HealthEnds(alignment: .center) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("Next to").font(GooseStyle.caption).foregroundStyle(StrandPalette.textSecondary)
+                        Text(signal?.title ?? String(localized: "No signal yet")).font(GooseStyle.cardTitle)
+                            .foregroundStyle(StrandPalette.textPrimary)
+                    }
+                    .accessibilityElement(children: .combine)
+                } trailing: {
+                    HStack(spacing: NoopMetrics.space2) {
+                        gooseSignalMenu
+                        if signal != nil {
+                            Button { signal = nil } label: {
+                                Image(systemName: "xmark").font(GooseStyle.button)
+                                    .foregroundStyle(StrandPalette.textPrimary)
+                                    .frame(width: GooseStyle.minHitTarget, height: GooseStyle.minHitTarget)
+                                    .background(GooseStyle.track, in: Circle())
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(SettingsPressStyle())
+                            .accessibilityLabel("Clear")
+                        }
+                    }
+                }
+                LabBookPills(label: "Trailing window", options: LabWindow.allCases.map { ($0, $0.phrase) }, selection: $window)
+                if signal == nil {
+                    HealthWords(settingsText("Pick a wearable signal (resting HR, HRV, sleep, Charge, weight…) to line it up against this marker. NOOP averages the signal over the \(window.phrase) before each reading."),
+                                font: GooseStyle.body)
+                } else {
+                    gooseResult
+                }
+            }
+            .gooseBlock()
+        }
+        .task(id: "\(signal?.id ?? "")|\(window.rawValue)|\(repo.refreshSeq)") { await recompute() }
+    }
+
+    private var gooseSignalMenu: some View {
+        Menu {
+            ForEach(LabBookSignals.options) { metric in
+                Button { signal = metric } label: {
+                    Label(metric.title, systemImage: signal?.id == metric.id ? "checkmark" : metric.icon)
+                }
+            }
+        } label: {
+            Text(signal == nil ? "Choose" : "Change").font(GooseStyle.button)
+                .foregroundStyle(StrandPalette.surfaceRaised)
+                .padding(.horizontal, NoopMetrics.space4)
+                .frame(minHeight: GooseStyle.minHitTarget)
+                .background(StrandPalette.textPrimary, in: Capsule())
+                .contentShape(Capsule())
+        }
+        .accessibilityLabel("Choose a wearable signal to compare")
+    }
+
+    @ViewBuilder private var gooseResult: some View {
+        let n = pairs.count
+        if computing {
+            HealthWords(String(localized: "Lining them up…"), font: GooseStyle.body)
+        } else {
+            if n > 0 { goosePairs }
+            if n == 0 {
+                HealthWords(String(localized: "No overlap yet between this marker and \(signal?.title.lowercased() ?? String(localized: "that signal")). Log a few more readings (and keep wearing your strap)."),
+                            font: GooseStyle.body)
+            } else if n < LabBookSignals.floor {
+                HealthWords(n == 1
+                    ? settingsText("1 reading lines up so far, not enough to read a trend yet (NOOP waits for \(LabBookSignals.floor)).")
+                    : settingsText("\(n) readings line up so far, not enough to read a trend yet (NOOP waits for \(LabBookSignals.floor))."),
+                            font: GooseStyle.body)
+            } else if let c = correlation {
+                VStack(alignment: .leading, spacing: NoopMetrics.space2) {
+                    HealthEnds(alignment: .center) {
+                        Text(LabBookSignals.insightSentence(markerName: displayName, signalName: signal?.title ?? "the signal", r: c.r))
+                            .font(GooseStyle.cardTitle)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } trailing: {
+                        VStack(alignment: .trailing, spacing: 0) {
+                            Text(LabBookSignals.signedR(c.r)).font(GooseStyle.tileNumber).monospacedDigit().fixedSize()
+                            Text("r value").font(GooseStyle.caption).foregroundStyle(StrandPalette.textSecondary)
+                        }
+                    }
+                    HealthWords(LabBookLook.plain(String(localized: "\(n) readings used · \(LabBookSignals.strengthWord(c.r)) \(LabBookSignals.directionWord(c.r)) association. This is your own data sitting side by side. It's not a medical finding, and it shows association, not cause."))
+                        .replacingOccurrences(of: "  ", with: " "))
+                }
+                .foregroundStyle(StrandPalette.textPrimary)
+                .accessibilityElement(children: .combine)
+            } else {
+                HealthWords(String(localized: "\(n) readings line up, but there isn't enough variation to compute a relationship."),
+                            font: GooseStyle.body)
+            }
+        }
+    }
+
+    @ViewBuilder private var goosePairs: some View {
+        let shown = Array(pairs.suffix(5)), name = signal?.title ?? ""
+        LabBookPairs(pairs: shown, marker: { LabBookFormat.value($0, key: markerKey) }, signal: signalNumber)
+        GooseKey([.init(displayName, GooseHue.oxygen.solid),
+                  .init(String(localized: "\(name), \(window.phrase) before"), GooseHue.heart.mid)])
+        if pairs.count > shown.count {
+            HealthWords(String(localized: "The bars show your latest \(shown.count). The comparison uses all \(pairs.count)."))
+        }
+    }
+
+    /// The signal in the wearer's own units, without the unit so it fits on its bar.
+    private func signalNumber(_ value: Double) -> String {
+        guard let signal else { return "" }
+        let system = UnitSystem(rawValue: unitSystemRaw) ?? .metric
+        let temperature = UnitPrefs.resolveTemperature(system: system, override: temperatureRaw)
+        let text = signal.format(value, system: system, temperature: temperature,
+                                 effortScale: UnitPrefs.resolveEffortScale(effortScaleRaw))
+        return text.split(separator: " ").first.map(String.init) ?? text
+    }
+
+    private var gooseHistory: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("History").font(GooseStyle.cardTitle).foregroundStyle(StrandPalette.textPrimary)
+                .accessibilityAddTraits(.isHeader)
+            ForEach(readings.reversed(), id: \.id) { row in
+                HStack(spacing: NoopMetrics.space3) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        if let value = row.value {
+                            GooseNumber(LabBookFormat.value(value, key: markerKey), unit: row.unit, font: GooseStyle.rowNumber)
+                        } else {
+                            Text(row.valueText ?? "–").font(GooseStyle.name).foregroundStyle(StrandPalette.textPrimary)
+                        }
+                        HealthWords([LabBookFormat.dayFromKey(row.day), row.note ?? ""].filter { !$0.isEmpty }.joined(separator: ". "))
+                    }
+                    .accessibilityElement(children: .combine)
+                    Button { Task { await onDelete(row.id) } } label: { HealthBin() }
+                        .buttonStyle(SettingsPressStyle())
+                        .accessibilityLabel("Delete this reading")
+                }
+                .padding(.vertical, NoopMetrics.space2)
+                if row.id != readings.first?.id { Rectangle().fill(GooseStyle.track).frame(height: 1) }
+            }
+        }
+        .gooseBlock()
+    }
+    #else
+    private var page: some View {
         ScreenScaffold(title: LocalizedStringKey(displayName),
                        // Whole-phrase variants per count (never a stitched plural).
                        subtitle: readings.count == 1 ? "1 reading · your own entries"
@@ -638,15 +1008,8 @@ private struct MarkerDetailView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        #if os(iOS)
-        .presentationDragIndicator(.visible)
-        #else
-        // Fixed frame — a macOS sheet around a ScrollView needs a definite height or its rows
-        // collapse to the top and overlap (the "Add a reading" layout bug).
-        .frame(width: 520, height: 720)
-        #endif
-        .background(StrandPalette.surfaceBase)
     }
+    #endif
 
     // MARK: - Trend (descriptive arithmetic, never interpretation)
 
@@ -1008,6 +1371,9 @@ private struct LabBookDisclaimerView: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        #if os(iOS)
+        goose.presentationDragIndicator(.visible)
+        #else
         ScreenScaffold(title: "About Lab Book", subtitle: "A private notebook, not a medical service.") {
             VStack(alignment: .leading, spacing: NoopMetrics.gap) {
                 bullet(String(localized: "NOOP stores and lines up the numbers you enter yourself. It does not test you, read your results, give medical advice, or diagnose anything."))
@@ -1020,13 +1386,36 @@ private struct LabBookDisclaimerView: View {
                     .padding(.top, 4)
             }
         }
-        #if os(iOS)
-        .presentationDragIndicator(.visible)
-        #else
         .frame(width: 480, height: 560)
-        #endif
         .background(StrandPalette.surfaceBase)
+        #endif
     }
+
+    #if os(iOS)
+    private var goose: some View {
+        let points = [
+            String(localized: "NOOP stores and lines up the numbers you enter yourself. It does not test you, read your results, give medical advice, or diagnose anything."),
+            String(localized: "Anything you see here (including any side-by-side trend) is your own information shown back to you. It's an association, never a cause, and never a medical finding."),
+            String(localized: "NOOP never decides whether a value is \"normal,\" \"high,\" or \"low.\" Any reference range shown is exactly what you typed from your own report."),
+            String(localized: "Your records never leave \(Platform.deviceNounPhrase). There's no account, no cloud, no NOOP server. Because NOOP is an independent app you run yourself (not a healthcare provider), it isn't \"HIPAA-covered,\" and that protection doesn't apply here; the safety comes from the data being local-only and yours."),
+            String(localized: "Always rely on your doctor, pharmacist, or a qualified professional to interpret results and make decisions. If a number worries you, talk to them, not to an app.")
+        ]
+        let hues: [GooseHue] = [.warm, .rest, .oxygen, .charge, .heart]
+        return ScreenScaffold(title: "About Lab Book", subtitle: "A private notebook, not a medical service.") {
+            VStack(alignment: .leading, spacing: NoopMetrics.space2) {
+                ForEach(Array(points.enumerated()), id: \.offset) { i, text in
+                    HStack(alignment: .firstTextBaseline, spacing: NoopMetrics.space4) {
+                        Text("\(i + 1)").font(GooseStyle.blockNumber).accessibilityHidden(true)
+                        HealthWords(text.gooseNamed, font: GooseStyle.body)
+                    }
+                    .foregroundStyle(StrandPalette.textPrimary)
+                    .gooseBlock(hues[i], radius: GooseStyle.readingRadius)
+                }
+                Button("Got it") { dismiss() }.buttonStyle(SettingsButtonStyle()).padding(.top, NoopMetrics.space1)
+            }
+        }
+    }
+    #endif
 
     private func bullet(_ text: String) -> some View {
         HStack(alignment: .top, spacing: 10) {

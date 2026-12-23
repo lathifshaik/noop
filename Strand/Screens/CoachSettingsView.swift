@@ -1,6 +1,12 @@
 import SwiftUI
 import StrandDesign
 
+#if os(iOS)
+/// The iPhone's own layout. The Mac's is below.
+struct CoachSettingsView: View {
+    var body: some View { CoachSettingsPage() }
+}
+#else
 /// Coach settings, split out of `CoachView` so the coach screen is the conversation and nothing else
 /// (#2243). Holds the surfaces that used to stack above the transcript: the data-sharing consent, the
 /// two further opt-ins that depend on it, the editable coach instructions, and the morning brief.
@@ -48,6 +54,7 @@ struct CoachSettingsView: View {
                                .accessibilityLabel("Close coach settings")
                        }) {
             modelBar
+            if coach.provider == .appleIntelligence, AppleIntelligence.privateServersAvailable { privateServersBar }
             consentBar
             // v5: a SECOND opt-in, only meaningful once data access is on, folds a summary of the
             // new on-device signals (your strongest patterns + Lab Book) into the coach context.
@@ -59,6 +66,18 @@ struct CoachSettingsView: View {
         // Opening this screen is the moment a stale catalogue is worth refreshing: a key exists here by
         // definition, and the picker above is about to be read. Rate-limited and silent on failure.
         .task { await coach.refreshModelsIfStale() }
+        .asksForPrivateServers(coach)
+    }
+
+    /// Takes back the one-time yes to Apple's private servers.
+    private var privateServersBar: some View {
+        NoopCard(padding: 14, tint: StrandPalette.chargeColor) {
+            Toggle("Allow Apple's private servers", isOn: Binding(
+                get: { coach.privateServersConsent },
+                set: { if $0 { coach.privateServersRequest = .allowOnly } else { coach.privateServersConsent = false } }))
+                .toggleStyle(.switch).tint(StrandPalette.accent)
+                .font(StrandFont.subhead).foregroundStyle(StrandPalette.textPrimary)
+        }
     }
 
     /// Which model answers, and the control that refreshes the list of them.
@@ -77,10 +96,10 @@ struct CoachSettingsView: View {
         NoopCard(padding: 14, tint: StrandPalette.chargeColor) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text("\(coach.provider.displayName) · \(coach.model)")
+                    Text("\(coach.provider.displayName) · \(coach.provider.modelName(coach.model))")
                         .font(StrandFont.subhead).foregroundStyle(StrandPalette.textPrimary)
                     Spacer(minLength: 8)
-                    Button {
+                    if coach.provider.usesKey { Button {
                         Task { await coach.refreshModels() }
                     } label: {
                         Label("Refresh models", systemImage: "arrow.clockwise")
@@ -90,11 +109,11 @@ struct CoachSettingsView: View {
                     .buttonStyle(.plain)
                     .foregroundStyle(StrandPalette.accent)
                     .disabled(!coach.hasKey)
-                    .accessibilityLabel("Refresh models from provider")
+                    .accessibilityLabel("Refresh models from provider") }
                 }
-                Picker("Model", selection: $coach.model) {
+                Picker("Model", selection: Binding(get: { coach.model }, set: { coach.choose(model: $0) })) {
                     ForEach(coach.availableModels, id: \.self) { m in
-                        Text(m).tag(m)
+                        Text(coach.provider.modelName(m)).tag(m)
                     }
                 }
                 .labelsHidden()
@@ -119,9 +138,7 @@ struct CoachSettingsView: View {
                     // leaving the reader to guess how much that is: the sport, how long, how far and how
                     // hard, per session. This toggle is the only place someone is asked to agree to it.
                     // Android says the same sentence (#2033).
-                    Text(coach.dataConsent
-                         ? "On: your charge, rest, HRV and workouts are sent to the provider, each workout with its sport, duration, distance and heart rate."
-                         : "Off: the coach answers generally and sends none of your metrics.")
+                    Text(coach.copy.dataNote)
                         .font(StrandFont.footnote).foregroundStyle(StrandPalette.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -264,9 +281,7 @@ struct CoachSettingsView: View {
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Morning brief").font(StrandFont.subhead).foregroundStyle(StrandPalette.textPrimary)
-                        Text(briefEnabled
-                             ? "A local notification with today's readiness + training plan, generated on-device each morning."
-                             : "Off: nothing is generated or sent on a schedule.")
+                        Text(coach.copy.briefNote(enabled: briefEnabled))
                             .font(StrandFont.footnote).foregroundStyle(StrandPalette.textTertiary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -293,7 +308,7 @@ struct CoachSettingsView: View {
                             .labelsHidden()
                             .accessibilityLabel("Morning brief time")
                     }
-                    Text("At \(Platform.deviceNounPhrase == "Mac" ? "this time" : "or soon after"), NOOP will use your key to generate today's brief. Best-effort: \(Platform.deviceNounPhrase) decides exactly when a backgrounded app wakes.")
+                    Text(coach.copy.briefTiming)
                         .font(StrandFont.caption).foregroundStyle(StrandPalette.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
                     NoopButton(briefGenerating ? "Generating…" : "Generate now", systemImage: "sparkles", kind: .secondary) {
@@ -334,8 +349,9 @@ struct CoachSettingsView: View {
             if let text {
                 coach.appendGeneratedBrief(text)
             } else {
-                briefStatus = "Couldn't generate a brief right now — check your key and data access."
+                briefStatus = coach.briefProblem ?? coach.copy.briefFailed
             }
         }
     }
 }
+#endif
